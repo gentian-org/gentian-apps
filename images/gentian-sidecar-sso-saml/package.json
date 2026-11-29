@@ -19,7 +19,7 @@
     "mysql2": "3.24.6",
     "pg": "8.23.1",
     "xml-crypto": "6.4.0",
-    "xpath": "0.0.36"
+    "xpath": "0.1.0"
   },
   "overrides": {
     "@xmldom/xmldom": "0.8.15",
