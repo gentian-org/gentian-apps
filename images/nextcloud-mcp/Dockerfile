@@ -5,7 +5,7 @@
 # Runs as a same-pod sidecar in the tenant namespace, whose NetworkPolicy blocks
 # general internet egress by default — dependencies must be baked in at build
 # time (this Dockerfile), never installed at container startup.
-FROM python:3.15-alpine@sha256:20a82dbc2783112ddb91d1534603f802d222a3e63e593cd002eb2ac534e70211
+FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 
 RUN adduser -D -u 1000 mcp
 WORKDIR /app
