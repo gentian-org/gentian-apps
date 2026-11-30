@@ -32,7 +32,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.4"
+  version: "0.5.5-dev"
   package:
     chart:
       repository: "https://charts.openproject.org/"
@@ -230,14 +230,19 @@ spec:
       # the handler's own tokens end within the hour.
         OPENPROJECT_AUTOLOGIN: "1"
         OPENPROJECT_EMAIL__DELIVERY__METHOD: "smtp"
-      # ADDRESS, PORT and USER__NAME are supplied by the platform through
-      # valueMapping.smtp — this app does not name a mail server.
+      # ADDRESS, PORT, USER__NAME and PASSWORD are supplied by the platform
+      # through valueMapping.smtp — this app names neither a mail server nor
+      # a login. None of them is set here: these values are merged after the
+      # platform's, so a value here would replace the platform's.
+      #
+      # PLAIN after STARTTLS: the platform's mail server stores passwords
+      # hashed and offers PLAIN and LOGIN, never CRAM-MD5. The submission host
+      # is a public name with a publicly signed certificate, which is checked.
         OPENPROJECT_SMTP__SSL: "false"
-        OPENPROJECT_SMTP__AUTHENTICATION: "cram_md5"
+        OPENPROJECT_SMTP__AUTHENTICATION: "plain"
         OPENPROJECT_SMTP__ENABLE__STARTTLS__AUTO: "true"
-        OPENPROJECT_SMTP__OPENSSL__VERIFY__MODE: "none"
+        OPENPROJECT_SMTP__OPENSSL__VERIFY__MODE: "peer"
         OPENPROJECT_SMTP__DOMAIN: "${TENANT_DOMAIN}"
-        OPENPROJECT_SMTP__USER__NAME: "gentian-system@${TENANT_DOMAIN}"
         OPENPROJECT_MAIL__FROM: "noreply@${TENANT_DOMAIN}"
         OPENPROJECT_HOME__URL: "https://projects.${TENANT_DOMAIN}/"
         OPENPROJECT_AUTHENTICATION_GLOBAL__BASIC__AUTH_USER: "api_admin"
