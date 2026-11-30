@@ -21,7 +21,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.7"
+  version: "0.5.8-dev"
   package:
     chart:
       repository: https://nextcloud.github.io/helm/
@@ -144,9 +144,11 @@ spec:
           limits:
             cpu: '2'
             memory: 2Gi
+          # What it holds at rest, with headroom; the limits are what it may
+          # grow to with documents open.
           requests:
-            cpu: 250m
-            memory: 1Gi
+            cpu: 100m
+            memory: 768Mi
       fullnameOverride: nextcloud
       image:
         registry: ghcr.io
@@ -177,6 +179,13 @@ spec:
         enabled: true
         type: sidecar
         sidecar:
+          # cron.php runs for seconds every few minutes and the container
+          # sleeps in between; without a request of its own it takes the
+          # tenant's default, which is several times what it holds.
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
           securityContext:
             allowPrivilegeEscalation: false
             runAsNonRoot: true

@@ -36,7 +36,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.9"
+  version: "0.5.10-dev"
   package:
     chart:
       repository: oci://ghcr.io/gentian-org/charts
@@ -74,10 +74,12 @@ spec:
     # so the git-sync containers mounted a volume nobody defined and every Helm
     # upgrade failed, freezing Odoo on its last good spec. 0.1.19 defines
     # extra-addons unless an entry of that name replaces it, and appends the rest.
+      # Requests are what the app holds at rest, with headroom; the limits are
+      # what it may grow to under load.
       resources:
         requests:
-          cpu: 500m
-          memory: 2Gi
+          cpu: 100m
+          memory: 512Mi
         limits:
           cpu: 2
           memory: 4Gi
