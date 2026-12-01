@@ -1,0 +1,123 @@
+nameOverride: roundcube
+fullnameOverride: roundcube-ce
+
+image:
+  # The official image, unmodified, in its variant that runs as www-data
+  # (uid 33) and listens on 8000. Upstream publishes no chart.
+  repository: docker.io/roundcube/roundcubemail
+  tag: "1.7.7-apache-nonroot"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+port: 8000
+
+# The name on the sign-in page and in the browser's title.
+productName: "Roundcube Webmail"
+
+# The key Roundcube encrypts what it keeps of a session with: the person's
+# access token and refresh token, in the session table. At least 32
+# characters, of which the first 32 are the AES-256 key. Required: unset, the
+# image makes a new one at every start and every session dies with the pod.
+sessionKey: ""
+
+# Minutes without a request after which a session ends.
+sessionLifetime: 30
+
+# The platform's PostgreSQL, delivered through the profile's
+# valueMapping.database. Roundcube keeps its sessions, each person's settings,
+# identities and address book there; the pod keeps no data of its own. The
+# password is written into the config Secret only, never into the
+# Deployment's environment.
+database:
+  host: ""
+  port: 5432
+  name: ""
+  user: ""
+  password: ""
+
+# Where mail is read and submitted: the mail server's published names. The
+# port decides the encryption: 993 and 465 are TLS from the first byte,
+# anything else is STARTTLS. Roundcube verifies the certificate either way.
+imap:
+  host: ""
+  port: 993
+smtp:
+  host: ""
+  port: 587
+
+# Signing in through the tenant's realm, and to the mail server with the
+# token of that sign-in. Roundcube discovers the endpoints from the issuer
+# (<issuer>/.well-known/openid-configuration), server-side. The return
+# address is https://<host>/index.php/login/oauth, and the realm's
+# back-channel logout is taken at /index.php/login/backchannel.
+#
+# Roundcube has no password sign-in beside this: its sign-in page goes
+# straight to the realm, and what it presents to the mail server is the
+# access token (OAUTHBEARER or XOAUTH2, whichever the server offers first),
+# for IMAP and for submission. No mailbox password exists anywhere in it.
+oidc:
+  providerName: "Gentian"
+  clientId: ""
+  clientSecret: ""
+  issuer: ""
+  # "mailbox" is what makes the token one the mail server accepts. The realm
+  # refuses a sign-in that asks for a scope the client does not have.
+  scope: "openid email profile mailbox"
+
+# Remote content of a message (images, style sheets) is never loaded unless
+# the person asks for it, message by message. Roundcube has a per-person
+# setting that loads it always, or for known senders; locked, that setting is
+# not offered and the answer stays "ask".
+lockRemoteContent: true
+
+# PHP's limits. An attachment is uploaded on its own, so the upload limit is
+# the largest attachment; the mail server has its own limit on a message.
+php:
+  memoryLimit: "256M"
+  uploadMaxFilesize: "25M"
+
+resources:
+  requests:
+    cpu: "50m"
+    memory: "128Mi"
+  limits:
+    cpu: "1"
+    memory: "512Mi"
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 33
+  runAsGroup: 33
+  fsGroup: 33
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 33
+  runAsGroup: 33
+  allowPrivilegeEscalation: false
+  # The image's entrypoint unpacks Roundcube into /var/www/html and writes
+  # its configuration there at every start, and Apache and PHP write run
+  # files and temporary files. Each of those is an emptyDir; nothing else is
+  # written.
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+  seccompProfile:
+    type: RuntimeDefault
+
+podLabels: {}
+podAnnotations: {}
+
+# The conventional names the platform writes into: on a cluster without a
+# public certificate, the trust anchor as a volume and SSL_CERT_FILE.
+extraEnvVars: []
+extraVolumes: []
+extraVolumeMounts: []
+
+# The chart never makes its own Ingress or HTTPRoute: the operator routes
+# from the profile's expose entries.
+ingress:
+  enabled: false

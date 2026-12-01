@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ComponentProfile — Roundcube (webmail)
+#
+# Source: charts/roundcube, a first-party chart wrapping the official
+#   docker.io/roundcube/roundcubemail image in its non-root variant,
+#   unmodified (Apache and PHP, uid 33, port 8000). Upstream publishes no
+#   chart. The pod has a read-only root filesystem, no capabilities and no
+#   service account token; what the image's entrypoint and Apache write is on
+#   emptyDirs, and nothing but the database outlives the pod.
+#
+# ── Mail ────────────────────────────────────────────────────────────────────
+# For a cluster that runs its own mail (mail.serviceMode internal) and a
+# tenant with mailboxes on it in a realm of its own. Roundcube reads mail
+# over IMAP and submits it on the submission port, at the mail server's
+# published names (valueMapping.imap, valueMapping.smtp), and verifies the
+# server's certificate.
+#
+# It signs in to the mail server with the person's access token
+# (requires.services.mail.imap.tokenSignIn; OAUTHBEARER or XOAUTH2, whichever
+# the server offers first), for IMAP and for submission. The mail server
+# opens the mailbox of the token's address and no other. Roundcube holds no
+# mailbox password: none is minted for it, none is mounted, none is stored.
+# The platform's own submission login (valueMapping.smtp's user and password)
+# is not mapped, because Roundcube sends as the person and never as an app.
+#
+# Where the tenant has no "mailbox" scope (the kernel realm; a cluster that
+# relays its mail or has it on a server outside), the realm refuses the
+# sign-in, which asks for that scope: install it only where mail is the
+# cluster's own.
+#
+# ── Sign-in: the tenant's realm, through Roundcube's own client ─────────────
+# Roundcube has no password form here. Its sign-in page goes straight to the
+# realm (oauth_login_redirect), with its own OIDC client, and reads the
+# endpoints from the issuer server-side. It asks for the scope "mailbox" at
+# that sign-in, which is what makes the access token one the mail server
+# accepts; the token is for mail and is relayed nowhere else. An account in
+# Roundcube (settings, identities, address book) is made at a person's first
+# sign-in, under their address.
+#
+# What Roundcube keeps of a sign-in is in its session, in the database,
+# encrypted with a key of its own (session_key below): the access token and
+# the refresh token. It refreshes the access token while the person works.
+# When the realm refuses the refresh -- the person signed out there, or was
+# removed -- Roundcube ends the session.
+#
+# No backchannelLogout yet: Roundcube 1.7 has the endpoint
+# (/index.php/login/backchannel), and e2e/oidc-sign-out has not run it. Until
+# it has, signing out at the realm ends a Roundcube session at its next
+# refresh, within the lifetime of an access token, and not at once.
+#
+# ── Who administers Roundcube ───────────────────────────────────────────────
+# Nobody, inside Roundcube: it has no administrator and no settings but each
+# person's own. So there is no hooks.provisioning and no role beyond user and
+# admin. What the platform administers is who may open the app at all.
+#
+# ── Outside calls ───────────────────────────────────────────────────────────
+# The pod calls the realm, the mail server and its database, and asks for no
+# egress. The spelling check is pspell, inside the pod. Remote content of a
+# message (images) is not fetched by the pod at all: when a person asks for
+# it, message by message, their browser loads it, and the per-person setting
+# that would load it always is locked (chart value lockRemoteContent). A
+# fetcher that hides the person's address from the sender is
+# gentian-os#1525.
+#
+# The tile is Roundcube's own mark, from the Elastic skin of its source
+# (skins/elastic/images/logo.svg, CC BY-SA 3.0, The Roundcube Dev Team), on
+# the neutral square.
+#
+# Secret inventory:
+#   Platform-provided:
+#     database host/port/name/user/password (valueMapping.database)
+#     OIDC issuer and client secret (valueMapping.oidc)
+#     the mail server's names and ports (valueMapping.imap, valueMapping.smtp);
+#       no mail credential
+#   Generated (1), secrets.generated:
+#     session_key → sessionKey: the key the sessions' tokens are encrypted
+#                   with; pinned, or every session dies at each restart
+apiVersion: gentianos.io/v1alpha1
+kind: ComponentProfile
+metadata:
+  name: roundcube-ce
+  labels:
+    gentianos.io/profile-name: roundcube-ce
+    gentianos.io/profile-family: roundcube
+    gentianos.io/profile-edition: ce
+spec:
+  classes:
+    - app
+  trustTier: certified
+  version: "0.1.0"
+  package:
+    chart:
+      repository: "oci://ghcr.io/gentian-org/charts"
+      name: roundcube
+      # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
+      version: "0.1.0"
+
+    valueMapping:
+      oidc:
+        # The realm's issuer; Roundcube discovers the endpoints from it,
+        # server-side.
+        issuerKey: "oidc.issuer"
+        clientSecretKey: "oidc.clientSecret"
+      database:
+        hostKey: "database.host"
+        portKey: "database.port"
+        nameKey: "database.name"
+        userKey: "database.user"
+        passwordKey: "database.password"
+      # Where mail is read and where it is submitted. Names and ports only:
+      # the login is the person's token.
+      imap:
+        hostKey: "imap.host"
+        portKey: "imap.port"
+      smtp:
+        hostKey: "smtp.host"
+        portKey: "smtp.port"
+
+    extraValues:
+      fullnameOverride: "roundcube-ce"
+
+      oidc:
+        providerName: "Gentian"
+        clientId: "gentian-roundcube"
+
+      ingress:
+        enabled: false
+
+      podAnnotations:
+        secret.reloader.stakater.com/reload: roundcube-ce-sensitive-values
+
+  requires:
+    # The oldest platform version line this build runs on (docs/profile-bundles.md).
+    platform: ">=0.5"
+    services:
+      identity:
+        oidc:
+          clientId: "gentian-roundcube"
+          name: "Roundcube"
+          accessType: CONFIDENTIAL
+          # Roundcube's return address is fixed: /index.php/login/oauth.
+          redirectUris:
+            - "https://roundcube.${TENANT_DOMAIN}/index.php/login/oauth"
+          postLogoutRedirectUris:
+            - "https://roundcube.${TENANT_DOMAIN}/"
+            - "https://desktop.${TENANT_DOMAIN}/"
+        # No backchannelLogout yet; the header comment says why and what
+        # holds meanwhile.
+      # Sessions, each person's settings, identities and address book.
+      database:
+        engine: postgresql
+      mail:
+        # The submission port's address, and the network path to it.
+        smtp: {}
+        # The mail server's address, and the grant: this app's client may
+        # ask for the scope "mailbox", so the token of a sign-in to it opens
+        # the mailbox of the person who signed in.
+        imap:
+          tokenSignIn: true
+    # No cache and no storage: Roundcube's caches are in its database, and an
+    # attachment being written is a temporary file in the pod.
+
+  provides:
+    - name: webmail
+      protocol: http-html
+
+  integrations:
+    - contract: central-navigation
+      provider: portal
+      capabilities:
+        - navigation:register
+
+  secrets:
+    generated:
+      - name: session_key
+        valuePath: "sessionKey"
+
+  expose:
+    - name: web
+      surface: gateway
+      authMode: oidc
+      subDomain: "roundcube"
+      backend:
+        service: "roundcube-ce"
+        port: 8000
+      tile:
+        displayName: "Roundcube"
+        displayNames: {de_DE: "Roundcube"}
+        description: "Mail in the browser, at the workspace's mail server"
+        image: assets/tile.png
+        logo: data:image/png;base64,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
+        relation: can_launch
+
+  # The default -- scale to zero, dump the database -- is right: Roundcube
+  # keeps nothing else, and the mail is the mail server's. Only the check
+  # after a restore is declared: Roundcube's own database layer counts the
+  # accounts, which fails on a database it cannot reach and on one without
+  # its tables. Its schema script would not do: on an empty database it
+  # makes a new schema and reports success. Its bin/healthcheck.sh would not
+  # either: it also signs in to the mail server, which a restore cannot.
+  backup:
+    quiesce:
+      container: roundcube
+    restore:
+      verify:
+        - php
+        - -r
+        - 'define("INSTALL_PATH", "/var/www/html/"); require INSTALL_PATH . "program/include/clisetup.php"; $db = rcmail_utils::db(); $db->query("SELECT COUNT(*) FROM " . $db->table_name("users", true)); exit($db->is_error() ? 1 : 0);'
+
+  # Customization ladder — see customization.md
+  customization:
+    grade: C
+    rubricScore: 4
+    supportedRungs: [L0, L4]
+    ladderDocs: https://github.com/gentian-org/gentian-apps/blob/main/profiles/roundcube/roundcube-ce/customization.md
+    configure:
+      hotReload: false
+    repackage:
+      chartOwnership: gentian-owned
+    patch:
+      allowed: false
+      seriesPath: patches/series
+      requiresApproval: platform-team
+    fork:
+      allowed: false
+  launch: tile
