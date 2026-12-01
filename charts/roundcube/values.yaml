@@ -10,6 +10,12 @@ image:
 
 imagePullSecrets: []
 
+# The public address, without a trailing slash: https://<host>. Roundcube
+# builds its sign-in return address and every other full link from it.
+# Required: behind the front door Roundcube sees only its own port and would
+# put it into those addresses (https://<host>:8000/...), which the realm
+# refuses as a return address it does not know.
+appUrl: ""
 port: 8000
 
 # The name on the sign-in page and in the browser's title.

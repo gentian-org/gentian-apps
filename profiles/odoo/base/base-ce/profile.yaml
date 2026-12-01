@@ -36,7 +36,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.10-dev"
+  version: "0.5.10"
   package:
     chart:
       repository: oci://ghcr.io/gentian-org/charts

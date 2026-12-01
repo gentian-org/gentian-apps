@@ -21,7 +21,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.8-dev.1"
+  version: "0.5.8"
   package:
     chart:
       repository: https://nextcloud.github.io/helm/
