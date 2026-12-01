@@ -1,0 +1,131 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "roundcube.fullname" . }}
+  labels:
+    {{- include "roundcube.labels" . | nindent 4 }}
+spec:
+  # One pod. Recreate, so that a new version's schema update never runs
+  # beside the old version still writing.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "roundcube.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "roundcube.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # The configuration is read at start, so a changed value takes effect
+        # by a new pod.
+        checksum/config: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        {{- if kindIs "string" . }}
+        - name: {{ . }}
+        {{- else }}
+        - {{ toYaml . | nindent 10 | trim }}
+        {{- end }}
+        {{- end }}
+      {{- end }}
+      # Roundcube asks nothing of the cluster's API.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: roundcube
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          env:
+            # What the image's entrypoint needs to wait for the database and
+            # to choose PostgreSQL. It writes a database address without a
+            # user or a password from these; the mounted configuration, read
+            # after it, holds the real one.
+            - name: ROUNDCUBEMAIL_DB_TYPE
+              value: pgsql
+            - name: ROUNDCUBEMAIL_DB_HOST
+              value: {{ .Values.database.host | quote }}
+            - name: ROUNDCUBEMAIL_DB_PORT
+              value: {{ .Values.database.port | quote }}
+            - name: ROUNDCUBEMAIL_DB_NAME
+              value: {{ .Values.database.name | quote }}
+            {{- with .Values.extraEnvVars }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /var/roundcube/config
+              readOnly: true
+            - name: config
+              mountPath: /usr/local/etc/php/conf.d/zz-gentian.ini
+              subPath: zz-gentian.ini
+              readOnly: true
+            # The entrypoint unpacks Roundcube here at every start.
+            - name: html
+              mountPath: /var/www/html
+            - name: tmp
+              mountPath: /tmp
+            - name: apache-run
+              mountPath: /var/run/apache2
+            - name: apache-lock
+              mountPath: /var/lock/apache2
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # A static file, served without a session, the database or the
+          # realm: every page of Roundcube itself answers with a redirect to
+          # the sign-in.
+          startupProbe:
+            httpGet:
+              path: /static.php/skins/elastic/images/favicon.ico
+              port: http
+            # The first start unpacks Roundcube and creates the schema.
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /static.php/skins/elastic/images/favicon.ico
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /static.php/skins/elastic/images/favicon.ico
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ include "roundcube.fullname" . }}-config
+        - name: html
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: apache-run
+          emptyDir: {}
+        - name: apache-lock
+          emptyDir: {}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
