@@ -51,6 +51,9 @@ here is what holds.
 {{- if lt (len .Values.sessionKey) 32 }}
 {{- fail "sessionKey is required and has at least 32 characters" }}
 {{- end -}}
+{{- if not .Values.appUrl }}
+{{- fail "appUrl is required: the public address, https://<host>" }}
+{{- end -}}
 <?php
 // The database. User and password are percent-encoded: Roundcube decodes
 // them, and a password may hold any character.
@@ -61,7 +64,10 @@ $config['des_key'] = {{ include "roundcube.php" (trunc 32 .Values.sessionKey) }}
 $config['cipher_method'] = 'AES-256-CBC';
 $config['session_lifetime'] = {{ int .Values.sessionLifetime }};
 
-// The front door ends TLS; Roundcube is told that its address is https.
+// The front door ends TLS and listens on another port than the pod, so
+// Roundcube is told its address: every full link, the sign-in's return
+// address among them, is built from it and not from the request.
+$config['request_url'] = {{ include "roundcube.php" (trimSuffix "/" .Values.appUrl) }};
 $config['use_https'] = true;
 $config['product_name'] = {{ include "roundcube.php" .Values.productName }};
 $config['log_driver'] = 'stdout';
