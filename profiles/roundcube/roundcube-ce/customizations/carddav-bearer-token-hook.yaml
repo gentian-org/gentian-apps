@@ -1,0 +1,86 @@
+# Customization record — see gentian-os/docs/guides/app-customization.md §5
+#
+# Covers the one patch to RCMCardDAV in images/roundcube:
+# patches/0001-bearer-token-hook.patch.
+apiVersion: gentianos.io/v1alpha1
+kind: Customization
+metadata:
+  name: roundcube-ce.carddav-bearer-token-hook
+  labels:
+    gentianos.io/profile-name: roundcube-ce
+spec:
+  summary: "Let another plugin supply the bearer token RCMCardDAV sends, so that the contacts home gets a token made for it and never the one that opens the mailbox"
+
+  target:
+    family: roundcube
+    profile: roundcube-ce
+    appVersion: "1.7.7"
+    chartVersion: "0.2.0"
+
+  rung: L5
+  scope: profile
+
+  rungJustification:
+    L0: >-
+      RCMCardDAV's setting for a bearer token ('%b') means one token only,
+      Roundcube's own sign-in token. Here that token carries the scope
+      "mailbox": it opens the person's mailbox, has another audience than the
+      contacts home, and must not travel to another app.
+    L1: >-
+      No file dropped in changes where RCMCardDAV takes the token from.
+    L2: >-
+      A companion cannot hand a token to code inside Roundcube's request.
+    L3: >-
+      RCMCardDAV fires no hook of its own, and the place that builds the
+      credentials (Config::makeAccount) is static and called directly, so no
+      other plugin can reach it. That is the gap the patch closes.
+    L4: >-
+      The chart decides what runs, not which token a plugin's code sends.
+
+  upstreamFirst:
+    attempted: true
+    forwarded: "no"
+    reason: >-
+      Not proposed upstream yet: gentian-apps#427 holds what to propose (the
+      hook carddav_bearer_token, with documentation and a test) and the steps.
+      The patch here is that change.
+
+  artifacts:
+    - repo: gentian-org/gentian-apps
+      path: images/roundcube/patches/0001-bearer-token-hook.patch
+      version: "1.7.7-1"
+    - repo: gentian-org/gentian-apps
+      path: images/roundcube
+      version: "1.7.7-1"
+
+  origin:
+    authorship: gentian
+    repoOwnership: gentian
+    reviewedBy: platform-team
+    supportContract: none
+
+  owner: platform-team
+  created: 2026-12-02
+  reviewBy: 2027-03-02
+  exitCriteria: >-
+    Gone when an RCMCardDAV release fires a hook by which a plugin supplies
+    the bearer token (gentian-apps#427): the patch is removed and
+    gentian_home_contacts answers upstream's hook. Until then, on every
+    RCMCardDAV upgrade the build fails if the patch no longer applies to
+    src/Config.php.
+  upgradeRisk: low
+  testedAgainst: ["5.1.5"]
+
+  security:
+    macWaivers: []
+    newEgress: []
+    handlesPersonalData: false
+
+  licensing:
+    effect: none
+    notes: >-
+      RCMCardDAV is GPL-2.0-or-later; the patch is published in this
+      repository under the same terms. No license check or paid feature is
+      touched. Trust tier: the guide reserves L5 for trustTier platform;
+      Roundcube stays certified, as Open WebUI does, until gentian-os#1064
+      settles which rung obligations hold.
