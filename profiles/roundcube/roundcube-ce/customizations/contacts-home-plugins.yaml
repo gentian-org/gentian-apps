@@ -1,0 +1,87 @@
+# Customization record — see gentian-os/docs/guides/app-customization.md §5
+#
+# Covers the two Roundcube plugins of images/roundcube that show the
+# address books of the tenant's contacts home: RCMCardDAV and
+# gentian_home_contacts.
+apiVersion: gentianos.io/v1alpha1
+kind: Customization
+metadata:
+  name: roundcube-ce.contacts-home-plugins
+  labels:
+    gentianos.io/profile-name: roundcube-ce
+spec:
+  summary: "Show the address books of the tenant's contacts home in Roundcube, read and written as the person at the page"
+
+  target:
+    family: roundcube
+    profile: roundcube-ce
+    appVersion: "1.7.7"
+    chartVersion: "0.2.0"
+
+  rung: L3
+  scope: profile
+
+  rungJustification:
+    L0: >-
+      Roundcube has no setting for a CardDAV address book: its own address
+      books are SQL and LDAP.
+    L1: >-
+      A configuration file dropped in can only set what Roundcube already
+      has, and it has no CardDAV client.
+    L2: >-
+      A companion beside the app cannot put an address book into Roundcube's
+      own pages: completing an address while writing, and the address book
+      view, ask Roundcube's address book sources, which only a plugin adds.
+
+  upstreamFirst:
+    attempted: true
+    forwarded: not-needed
+    reason: >-
+      RCMCardDAV is the upstream answer to CardDAV in Roundcube and is used as
+      released. gentian_home_contacts holds only what is this platform's: the
+      token exchange at the tenant's realm. What RCMCardDAV lacks for it is
+      the patch's record, carddav-bearer-token-hook.
+
+  artifacts:
+    - repo: mstilkerich/rcmcarddav
+      path: carddav-v5.1.5.tar.gz
+      version: "5.1.5"
+    - repo: gentian-org/gentian-apps
+      path: images/roundcube/plugins/gentian_home_contacts
+      version: "1.7.7-1"
+    - repo: gentian-org/gentian-apps
+      path: images/roundcube
+      version: "1.7.7-1"
+
+  origin:
+    authorship: gentian
+    repoOwnership: gentian
+    reviewedBy: platform-team
+    supportContract: none
+
+  owner: platform-team
+  created: 2026-12-02
+  reviewBy: 2027-06-02
+  exitCriteria: >-
+    Stays while Roundcube has no CardDAV of its own. On every Roundcube
+    upgrade: move ROUNDCUBE_IMAGE in images/roundcube/versions.env and check
+    RCMCardDAV's supported versions (its doc/SUPPORTED_ENVIRONMENT.md); on
+    every RCMCardDAV upgrade move its version and checksum together. The
+    build fails if the patch no longer applies.
+  upgradeRisk: medium
+  testedAgainst: ["1.7.7"]
+
+  security:
+    macWaivers: []
+    newEgress: []
+    handlesPersonalData: true
+
+  licensing:
+    effect: none
+    notes: >-
+      RCMCardDAV is GPL-2.0-or-later and is distributed unmodified but for
+      the one patch, whose source is in this repository; Roundcube's license
+      (GPL-3.0-or-later) has an exception for plugins. gentian_home_contacts
+      is GPL-3.0-or-later. Personal data: RCMCardDAV keeps a copy of each
+      person's contacts in Roundcube's database (its carddav_* tables), which
+      the backup of that database holds.

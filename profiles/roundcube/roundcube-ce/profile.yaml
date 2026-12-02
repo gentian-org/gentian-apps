@@ -48,6 +48,29 @@
 # it has, signing out at the realm ends a Roundcube session at its next
 # refresh, within the lifetime of an access token, and not at once.
 #
+# ── Contacts: the tenant's contacts home, as the person ─────────────────────
+# Roundcube shows the address books of the tenant's contacts home
+# (integrations: contacts-store, asPerson) and keeps none of its own beside
+# them. The platform names the home's address and scope
+# (valueMapping.integrations) while the tenant's administrator grants the
+# contract; without the grant Roundcube has its own address book and asks
+# nobody.
+#
+# The home is read and written as the person at the page, and only while
+# they are there: the front door hands Roundcube the person's token for this
+# app with each request (exchangeToken on the entry), and Roundcube swaps it
+# at the realm for one valid at the home alone (vouching.exchange, no keys:
+# nobody is linked to it). That token is kept in the person's session,
+# encrypted, for the minutes it is valid; no credential of the home is
+# stored. Roundcube's own sign-in token, the one that opens the mailbox, is
+# never sent to the home.
+#
+# Two plugins in the image (images/roundcube) do this: RCMCardDAV, which
+# reads CardDAV and keeps a copy of the contacts in Roundcube's database to
+# search and complete addresses from, with one patch
+# (customizations/carddav-bearer-token-hook.yaml), and gentian_home_contacts,
+# ours, which does the exchange (customizations/contacts-home-plugins.yaml).
+#
 # ── Who administers Roundcube ───────────────────────────────────────────────
 # Nobody, inside Roundcube: it has no administrator and no settings but each
 # person's own. So there is no hooks.provisioning and no role beyond user and
@@ -87,13 +110,13 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.1-dev"
+  version: "0.2.0-dev"
   package:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: roundcube
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.1.1-develop.9e57e4e"
+      version: "0.2.0-develop.ff60777"
 
     valueMapping:
       oidc:
@@ -115,6 +138,12 @@ spec:
       smtp:
         hostKey: "smtp.host"
         portKey: "smtp.port"
+      # The contacts home's address and the scope its token is issued under,
+      # set while the tenant grants the contract and left out otherwise.
+      integrations:
+        contacts-store:
+          endpointKey: "home.url"
+          homeScopeKey: "home.scope"
 
     extraValues:
       fullnameOverride: "roundcube-ce"
@@ -161,6 +190,10 @@ spec:
         # the mailbox of the person who signed in.
         imap:
           tokenSignIn: true
+      # No keys: Roundcube signs nothing and nobody is linked to it. It
+      # exchanges the token of the person at its page, for the contacts home.
+      vouching:
+        exchange: true
     # No cache and no storage: Roundcube's caches are in its database, and an
     # attachment being written is a temporary file in the pod.
 
@@ -173,6 +206,11 @@ spec:
       provider: portal
       capabilities:
         - navigation:register
+    # The tenant's contacts home, called as the person and only while they
+    # are present (see Contacts, above).
+    - contract: contacts-store
+      asPerson: true
+      capabilities: [carddav:read, carddav:write]
 
   secrets:
     generated:
@@ -184,6 +222,9 @@ spec:
       surface: gateway
       authMode: oidc
       subDomain: "roundcube"
+      # The realm issues the person's token for this app alone; Roundcube
+      # exchanges it for the contacts home's and reads nothing else from it.
+      exchangeToken: true
       backend:
         service: "roundcube-ce"
         port: 8000
@@ -215,14 +256,14 @@ spec:
   customization:
     grade: C
     rubricScore: 4
-    supportedRungs: [L0, L4]
+    supportedRungs: [L0, L3, L4, L5]
     ladderDocs: https://github.com/gentian-org/gentian-apps/blob/main/profiles/roundcube/roundcube-ce/customization.md
     configure:
       hotReload: false
     repackage:
       chartOwnership: gentian-owned
     patch:
-      allowed: false
+      allowed: true
       seriesPath: patches/series
       requiresApproval: platform-team
     fork:

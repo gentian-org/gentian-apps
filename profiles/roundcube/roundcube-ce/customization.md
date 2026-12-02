@@ -24,9 +24,9 @@ Framework: [gentian-os/docs/guides/app-customization.md](https://github.com/gent
 | **L0** Configure | yes | `spec.extraValues` → `charts/roundcube` values → the mounted configuration file (product name, session lifetime, upload limit, remote content) |
 | **L1** Drop-in | **no** | the image reads further `/var/roundcube/config/*.php`, but the chart mounts one Secret there and takes no further files; declare it once the chart does |
 | **L2** Companion | always | a separate app; Roundcube has no API to call, so a companion works on the mailbox itself, with its own grant |
-| **L3** Extension | **no** | a plugin beyond the two the image enables is installed by Composer at start, which needs the internet; declare it once an image build carries plugins |
-| **L4** Repackage | yes | first-party chart (`charts/roundcube`, `chartOwnership: gentian-owned`) wrapping the unmodified upstream image |
-| **L5** Patch | **no** | not permitted — no build pipeline for a patched image exists |
+| **L3** Extension | yes | plugins unpacked into the image at build (`images/roundcube`): RCMCardDAV and `gentian_home_contacts`, recorded in `customizations/contacts-home-plugins.yaml`. A plugin installed by Composer at start would need the internet |
+| **L4** Repackage | yes | first-party chart (`charts/roundcube`, `chartOwnership: gentian-owned`) and image (`images/roundcube`): the upstream image unmodified, plus plugins |
+| **L5** Patch | yes, one | `images/roundcube/patches/`: a hook in RCMCardDAV by which another plugin supplies the bearer token, recorded in `customizations/carddav-bearer-token-hook.yaml` and proposed upstream (gentian-apps#427). Roundcube itself is not patched |
 | **L6** Fork | **no** | not permitted |
 
 ## Notes
@@ -41,6 +41,11 @@ and refuses the sign-in.
 
 Nobody administers Roundcube from inside: it has no administrator, so the profile has no
 `hooks.provisioning`.
+
+Contacts are the tenant's contacts home's (`integrations: contacts-store`, as the person): while
+the tenant grants the contract, Roundcube shows the home's address books in place of its own, read
+and written with a token exchanged for the person at the page. RCMCardDAV keeps a copy of the
+contacts in Roundcube's database; no credential of the home is stored.
 
 Remote content of a message is loaded by the person's browser when they ask for it, message by
 message; the pod fetches none and has no egress.
