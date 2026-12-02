@@ -102,6 +102,20 @@ $config['show_images'] = 0;
 $config['dont_override'] = ['show_images'];
 {{- end }}
 
+{{- if and .Values.home.url .Values.home.scope }}
+
+// The contacts home is the address book: RCMCardDAV shows what the home
+// names for the person (its own settings are in the image), and
+// gentian_home_contacts gets it the home's token. Roundcube's own address
+// book and the two it collects addresses into are off, so contacts are kept
+// in one place. RCMCardDAV adds its address books to the completion itself.
+$config['plugins'] = array_values(array_unique(array_merge((array) ($config['plugins'] ?? []), ['carddav', 'gentian_home_contacts'])));
+$config['address_book_type'] = '';
+$config['collected_recipients'] = false;
+$config['collected_senders'] = false;
+$config['autocomplete_addressbooks'] = [];
+{{- end }}
+
 // The spelling check stays the image's: pspell, inside the pod. Roundcube's
 // other engine sends the text to a service on the internet.
 $config['spellcheck_engine'] = 'pspell';

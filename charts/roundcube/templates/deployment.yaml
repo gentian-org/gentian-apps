@@ -65,6 +65,15 @@ spec:
               value: {{ .Values.database.port | quote }}
             - name: ROUNDCUBEMAIL_DB_NAME
               value: {{ .Values.database.name | quote }}
+            {{- if and .Values.home.url .Values.home.scope }}
+            # The contacts home, for the two plugins of the image.
+            - name: GENTIAN_CONTACTS_HOME_URL
+              value: {{ .Values.home.url | quote }}
+            - name: GENTIAN_CONTACTS_HOME_SCOPE
+              value: {{ .Values.home.scope | quote }}
+            - name: GENTIAN_VOUCHING_DIR
+              value: /var/run/gentian/vouching
+            {{- end }}
             {{- with .Values.extraEnvVars }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -85,6 +94,12 @@ spec:
               mountPath: /var/run/apache2
             - name: apache-lock
               mountPath: /var/lock/apache2
+            {{- if and .Values.home.url .Values.home.scope }}
+            # Read when a person's token is asked for, never kept.
+            - name: vouching
+              mountPath: /var/run/gentian/vouching
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -126,6 +141,12 @@ spec:
           emptyDir: {}
         - name: apache-lock
           emptyDir: {}
+        {{- if and .Values.home.url .Values.home.scope }}
+        - name: vouching
+          secret:
+            secretName: {{ .Values.home.vouchingSecret }}
+            optional: true
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

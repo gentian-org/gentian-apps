@@ -1082,15 +1082,43 @@ jobs:
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
 
-  build-roundcube-chart:
+  build-roundcube:
     needs: [release-gate, scope]
     if: needs.scope.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Read Roundcube versions
+        id: versions
+        run: |
+          # shellcheck disable=SC1091
+          source images/roundcube/versions.env
+          {
+            echo "image_tag=${IMAGE_TAG}"
+            echo "roundcube_image=${ROUNDCUBE_IMAGE}"
+            echo "carddav_version=${CARDDAV_VERSION}"
+            echo "carddav_sha256=${CARDDAV_SHA256}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push Roundcube image
+        uses: ./.github/actions/image
+        with:
+          dir: images/roundcube
+          publish: ${{ needs.release-gate.outputs.publish }}
+          develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
+          args: |
+            ROUNDCUBE_IMAGE=${{ steps.versions.outputs.roundcube_image }}
+            CARDDAV_VERSION=${{ steps.versions.outputs.carddav_version }}
+            CARDDAV_SHA256=${{ steps.versions.outputs.carddav_sha256 }}
+          refs: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/roundcube:${{ steps.versions.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/roundcube:${{ github.sha }}
+
       - name: Package and push chart
         uses: ./.github/actions/chart
         with:
@@ -1098,6 +1126,7 @@ jobs:
           lint: "true"
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
+          pin-image-tag: ${{ needs.release-gate.outputs.develop_tag }}
 
   build-git-modules-sidecar-image:
     needs: [release-gate, scope]
@@ -1233,7 +1262,7 @@ jobs:
   # run: a decision that was skipped is not a decision.
   gate:
     runs-on: ubuntu-latest
-    needs: [release-gate, scope, e2e-scope, audit-python, build-nextcloud, build-nextcloud-mcp, build-xwiki, assemble-catalogue-site, publish-catalogue, validate-profiles, build-odoo-chart, build-git-modules-sidecar-chart, build-mathesar-chart, build-docmost-chart, build-flowable-chart, build-erpnext-chart, build-paperless-ngx-chart, build-vikunja-chart, build-roundcube-chart, build-super-productivity, build-mailcraft, build-paperless-ngx-mcp, build-uno-calculator, build-crafting-apps, build-vectorcraft, build-git-modules-sidecar-image, test-sso-saml-sidecar, e2e-sso-saml-sidecar, e2e-oidc-sign-out, e2e-restore-rewrites, build-sso-saml-sidecar-image]
+    needs: [release-gate, scope, e2e-scope, audit-python, build-nextcloud, build-nextcloud-mcp, build-xwiki, assemble-catalogue-site, publish-catalogue, validate-profiles, build-odoo-chart, build-git-modules-sidecar-chart, build-mathesar-chart, build-docmost-chart, build-flowable-chart, build-erpnext-chart, build-paperless-ngx-chart, build-vikunja-chart, build-roundcube, build-super-productivity, build-mailcraft, build-paperless-ngx-mcp, build-uno-calculator, build-crafting-apps, build-vectorcraft, build-git-modules-sidecar-image, test-sso-saml-sidecar, e2e-sso-saml-sidecar, e2e-oidc-sign-out, e2e-restore-rewrites, build-sso-saml-sidecar-image]
     if: always()
     steps:
       - env:

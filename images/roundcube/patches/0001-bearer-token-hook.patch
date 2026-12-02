@@ -1,0 +1,29 @@
+--- a/src/Config.php
++++ b/src/Config.php
+@@ -171,7 +171,25 @@
+ 
+         if ($password == "%b") {
+             $acctoken = false;
+-            if (isset($_SESSION['oauth_token']) && is_array($_SESSION['oauth_token'])) {
++
++            // Another plugin may supply the bearer token, for a server that is not the service roundcube's own
++            // login token was issued for (e.g., a token obtained by token exchange). A handler that sets 'abort'
++            // says that no token may be sent at all, not even roundcube's own.
++            /** @psalm-var array{token?: mixed, abort?: mixed} $hookResult */
++            $hookResult = rcube::get_instance()->plugins->exec_hook('carddav_bearer_token', [
++                'accountname' => $accountCfg['accountname'] ?? null,
++                'presetname' => $accountCfg['presetname'] ?? null,
++                'discovery_url' => Utils::replacePlaceholdersUrl($accountCfg['discovery_url'] ?? ''),
++                'token' => null,
++                'abort' => false,
++            ]);
++            $hookToken = $hookResult['token'] ?? null;
++
++            if (!empty($hookResult['abort'])) {
++                throw new Exception("OAUTH2 bearer authentication requested, but the token was withheld by a plugin");
++            } elseif (is_string($hookToken) && $hookToken !== '') {
++                $acctoken = $hookToken;
++            } elseif (isset($_SESSION['oauth_token']) && is_array($_SESSION['oauth_token'])) {
+                 $rcube = rcube::get_instance();
+                 $acctoken = $rcube->decrypt((string) $_SESSION['password']);
+ 
