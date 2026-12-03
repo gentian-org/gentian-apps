@@ -39,9 +39,29 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.1"
+  version: "0.1.2-dev"
   launch: none
   package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: 400m
+            memory: 1152Mi
+          limits:
+            memory: 1728Mi
+      large:
+        resources:
+          requests:
+            cpu: 800m
+            memory: 1536Mi
+          limits:
+            memory: 2304Mi
+            cpu: 1600m
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: flowable
