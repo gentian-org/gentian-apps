@@ -32,7 +32,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.6-dev"
+  version: "0.5.7-dev"
   package:
     chart:
       repository: "https://charts.openproject.org/"
@@ -198,6 +198,12 @@ spec:
           password_reset: "false"
           locked: true
         useTmpVolumes: true
+        # Two per pod, /tmp and /app/tmp, each counted against the tenant's
+        # storage quota, and a finished seeder keeps its own for a day. They
+        # hold caches and uploads in transit (attachments default to 5 MB at
+        # most); the chart's 5Gi each would have the release's four pods take
+        # 40Gi, and an upgrade's new pods be refused theirs.
+        tmpVolumesStorage: "1Gi"
 
       ingress:
         enabled: false
