@@ -32,8 +32,29 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.5"
+  version: "0.5.8"
   package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1920Mi
+          limits:
+            memory: 2880Mi
+            cpu: '1'
+      large:
+        resources:
+          requests:
+            cpu: '1'
+            memory: 2560Mi
+          limits:
+            memory: 3840Mi
+            cpu: '2'
     chart:
       repository: "https://charts.openproject.org/"
       name: openproject
@@ -140,13 +161,16 @@ spec:
         default:
           maxThreads: 2
 
+      # The request is what the web container holds at rest, with headroom;
+      # the limit is what it may grow to. The chart gives its hocuspocus
+      # Deployment these same values and has no others for it.
       resources:
         limits:
           cpu: "750m"
           memory: "2Gi"
         requests:
           cpu: "250m"
-          memory: "1Gi"
+          memory: "1280Mi"
 
       containerSecurityContext:
         enabled: true
@@ -195,6 +219,12 @@ spec:
           password_reset: "false"
           locked: true
         useTmpVolumes: true
+        # Two per pod, /tmp and /app/tmp, each counted against the tenant's
+        # storage quota, and a finished seeder keeps its own for a day. They
+        # hold caches and uploads in transit (attachments default to 5 MB at
+        # most); the chart's 5Gi each would have the release's four pods take
+        # 40Gi, and an upgrade's new pods be refused theirs.
+        tmpVolumesStorage: "1Gi"
 
       ingress:
         enabled: false

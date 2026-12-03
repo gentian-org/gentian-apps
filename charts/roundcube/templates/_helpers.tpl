@@ -51,6 +51,9 @@ here is what holds.
 {{- if lt (len .Values.sessionKey) 32 }}
 {{- fail "sessionKey is required and has at least 32 characters" }}
 {{- end -}}
+{{- if not .Values.appUrl }}
+{{- fail "appUrl is required: the public address, https://<host>" }}
+{{- end -}}
 <?php
 // The database. User and password are percent-encoded: Roundcube decodes
 // them, and a password may hold any character.
@@ -61,7 +64,10 @@ $config['des_key'] = {{ include "roundcube.php" (trunc 32 .Values.sessionKey) }}
 $config['cipher_method'] = 'AES-256-CBC';
 $config['session_lifetime'] = {{ int .Values.sessionLifetime }};
 
-// The front door ends TLS; Roundcube is told that its address is https.
+// The front door ends TLS and listens on another port than the pod, so
+// Roundcube is told its address: every full link, the sign-in's return
+// address among them, is built from it and not from the request.
+$config['request_url'] = {{ include "roundcube.php" (trimSuffix "/" .Values.appUrl) }};
 $config['use_https'] = true;
 $config['product_name'] = {{ include "roundcube.php" .Values.productName }};
 $config['log_driver'] = 'stdout';
@@ -94,6 +100,20 @@ $config['identities_level'] = 1;
 $config['show_images'] = 0;
 {{- if .Values.lockRemoteContent }}
 $config['dont_override'] = ['show_images'];
+{{- end }}
+
+{{- if and .Values.home.url .Values.home.scope }}
+
+// The contacts home is the address book: RCMCardDAV shows what the home
+// names for the person (its own settings are in the image), and
+// gentian_home_contacts gets it the home's token. Roundcube's own address
+// book and the two it collects addresses into are off, so contacts are kept
+// in one place. RCMCardDAV adds its address books to the completion itself.
+$config['plugins'] = array_values(array_unique(array_merge((array) ($config['plugins'] ?? []), ['carddav', 'gentian_home_contacts'])));
+$config['address_book_type'] = '';
+$config['collected_recipients'] = false;
+$config['collected_senders'] = false;
+$config['autocomplete_addressbooks'] = [];
 {{- end }}
 
 // The spelling check stays the image's: pspell, inside the pod. Roundcube's

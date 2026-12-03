@@ -2,14 +2,24 @@ nameOverride: roundcube
 fullnameOverride: roundcube-ce
 
 image:
-  # The official image, unmodified, in its variant that runs as www-data
-  # (uid 33) and listens on 8000. Upstream publishes no chart.
-  repository: docker.io/roundcube/roundcubemail
-  tag: "1.7.7-apache-nonroot"
+  # Built by this repository (images/roundcube, pinned in its versions.env):
+  # the official roundcube/roundcubemail image in its variant that runs as
+  # www-data (uid 33) and listens on 8000, unmodified, plus the two plugins
+  # that show the contacts home's address books. A develop build of this
+  # chart names the same commit's develop-<sha7> image instead (pin-image-tag
+  # in CI). Upstream publishes no chart.
+  repository: ghcr.io/gentian-org/roundcube
+  tag: "1.7.7-1"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
 
+# The public address, without a trailing slash: https://<host>. Roundcube
+# builds its sign-in return address and every other full link from it.
+# Required: behind the front door Roundcube sees only its own port and would
+# put it into those addresses (https://<host>:8000/...), which the realm
+# refuses as a return address it does not know.
+appUrl: ""
 port: 8000
 
 # The name on the sign-in page and in the browser's title.
@@ -64,6 +74,27 @@ oidc:
   # "mailbox" is what makes the token one the mail server accepts. The realm
   # refuses a sign-in that asks for a scope the client does not have.
   scope: "openid email profile mailbox"
+
+# The tenant's contacts home (CardDAV), read and written as the person at the
+# page. The profile maps both from valueMapping.integrations.contacts-store:
+# the platform sets them while the tenant grants the contract and leaves them
+# out otherwise.
+#
+# With both set, Roundcube shows the address books the home names for the
+# person, in place of its own: its built-in address book and the two it
+# collects addresses into are switched off, so the home is the one place
+# contacts are kept. (What a person kept in the built-in one before stays in
+# the database and is shown again when the home is withdrawn.) Roundcube
+# keeps a copy of the home's contacts in its database, to search and to
+# complete addresses from, and no credential of the home: it exchanges the
+# token the front door hands it with each request for one valid at the home
+# alone, with the client the platform gives it in vouchingSecret.
+#
+# With either empty, Roundcube has its own address book and asks nobody.
+home:
+  url: ""
+  scope: ""
+  vouchingSecret: vouching-roundcube-ce
 
 # Remote content of a message (images, style sheets) is never loaded unless
 # the person asks for it, message by message. Roundcube has a per-person
