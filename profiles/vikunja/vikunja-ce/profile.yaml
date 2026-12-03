@@ -63,8 +63,23 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.1"
+  version: "0.1.2-dev"
   package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: 100m
+            memory: 192Mi
+      large:
+        resources:
+          requests:
+            cpu: 200m
+            memory: 192Mi
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: vikunja

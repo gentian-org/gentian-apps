@@ -50,9 +50,26 @@ spec:
   classes:
     - app
   trustTier: experimental
-  version: "0.1.4"
+  version: "0.1.5-dev"
   launch: none
   package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        synapse:
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+      large:
+        synapse:
+          resources:
+            requests:
+              cpu: 400m
+              memory: 512Mi
     chart:
       repository: "https://ananace.gitlab.io/charts"
       name: "matrix-synapse"

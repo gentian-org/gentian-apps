@@ -47,8 +47,27 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.4-dev"
+  version: "0.5.5-dev"
   package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: 200m
+            memory: 1152Mi
+          limits:
+            memory: 1728Mi
+      large:
+        resources:
+          requests:
+            cpu: 400m
+            memory: 1536Mi
+          limits:
+            memory: 2304Mi
     chart:
       repository: "https://helm.openwebui.com"
       name: open-webui
