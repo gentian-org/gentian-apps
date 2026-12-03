@@ -110,7 +110,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.2.1-dev"
+  version: "0.2.1"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -131,7 +131,7 @@ spec:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: roundcube
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.2.0-develop.ff60777"
+      version: "0.2.0"
 
     valueMapping:
       oidc:
