@@ -61,8 +61,28 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.1"
+  version: "0.5.2-dev"
   package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: 300m
+            memory: 768Mi
+          limits:
+            memory: 1152Mi
+      large:
+        resources:
+          requests:
+            cpu: 600m
+            memory: 1Gi
+          limits:
+            memory: 1536Mi
+            cpu: 1200m
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: docmost

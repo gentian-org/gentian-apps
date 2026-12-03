@@ -83,8 +83,25 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.3"
+  version: "0.5.4-dev"
   package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: '1'
+            memory: 1536Mi
+      large:
+        resources:
+          requests:
+            cpu: '2'
+            memory: 2Gi
+          limits:
+            cpu: '4'
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: paperless-ngx

@@ -32,8 +32,29 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.7-dev"
+  version: "0.5.8-dev"
   package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1920Mi
+          limits:
+            memory: 2880Mi
+            cpu: '1'
+      large:
+        resources:
+          requests:
+            cpu: '1'
+            memory: 2560Mi
+          limits:
+            memory: 3840Mi
+            cpu: '2'
     chart:
       repository: "https://charts.openproject.org/"
       name: openproject
