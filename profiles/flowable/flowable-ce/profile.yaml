@@ -39,7 +39,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.2-dev"
+  version: "0.1.2"
   launch: none
   package:
     # Requests per tenant size, merged over extraValues: small is what
