@@ -36,7 +36,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.11"
+  version: "0.5.12-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -239,6 +239,10 @@ spec:
 
   secrets:
     generated:
+      # Odoo's master password and the password of its administrator (login
+      # admin). The chart reads it from the app's Secret, key
+      # internal-admin_password, not from the release value valuePath names;
+      # the platform writes that key only for an entry with a valuePath.
       - name: admin_password
         valuePath: "odoo.adminPassword"
 
@@ -383,6 +387,13 @@ spec:
       # program acting for that person presents on the JSON-2 API. The browser's
       # requests are handed one too; Odoo's pages do not read it.
       exchangeToken: true
+      # Odoo's database manager: listing, creating, copying, dropping, backing
+      # up and restoring databases, and changing the master password. The
+      # pod serves one database and its odoo.conf switches the manager off
+      # (list_db); refused here too, so none of it reaches Odoo from outside.
+      # /jsonrpc and /xmlrpc stay open: Odoo's API uses them.
+      denyPaths:
+        - /web/database
       backend:
         service: odoo
         port: 8069

@@ -281,6 +281,37 @@ spec:
               env.cr.commit()
               GENTIAN_BASEURL_EOF
               {{- end }}
+              # The password of Odoo's own administrator (base.user_admin, login
+              # admin), after the modules exist and before Odoo serves: the
+              # generated one, read from the environment. The account stays,
+              # and gentian_os keeps it out of the platform's role sync.
+              # Written only when it holds another one, so its sessions
+              # survive a restart.
+              python3 /opt/odoo/src/odoo/odoo-bin shell \
+                -d "${DB_NAME}" \
+                --db_host="${DB_HOST}" \
+                --db_port="${DB_PORT}" \
+                --db_user="${DB_USER}" \
+                --db_password="${DB_PASSWORD}" \
+                --config=/etc/odoo/odoo.conf \
+                --no-http --shell-interface=python <<'GENTIAN_ADMIN_EOF'
+              import os
+              password = os.environ["ODOO_ADMIN_PASSWD"]
+              if not password:
+                  raise SystemExit("gentian: ODOO_ADMIN_PASSWD is empty; Odoo does not start without it")
+              admin = env.ref("base.user_admin", raise_if_not_found=False)
+              if admin:
+                  env.cr.execute("SELECT COALESCE(password, '') FROM res_users WHERE id = %s", [admin.id])
+                  stored = env.cr.fetchone()[0]
+                  try:
+                      current = bool(stored) and admin._crypt_context().verify(password, stored)
+                  except ValueError:
+                      current = False
+                  if not current:
+                      admin.password = password
+                      env.cr.commit()
+                      print("gentian: the administrator's password is the generated one")
+              GENTIAN_ADMIN_EOF
               # Who the tenant is, onto the company Odoo made, once
               # (files/organization.py).
               python3 /opt/odoo/src/odoo/odoo-bin shell \
@@ -327,6 +358,18 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.existingSecret.name }}
                   key: db-name
+            # The master password and the password of Odoo's own administrator
+            # (login admin): the profile's generated secret admin_password,
+            # which the platform writes into the app's Secret as
+            # internal-admin_password. Odoo takes the master password from
+            # this variable over odoo.conf; the start script above sets the
+            # administrator's password from it. Not optional: without the key
+            # the container is not created.
+            - name: ODOO_ADMIN_PASSWD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret.name }}
+                  key: internal-admin_password
             - name: OIDC_CLIENT_ID
               valueFrom:
                 secretKeyRef:
