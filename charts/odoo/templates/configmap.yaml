@@ -23,6 +23,15 @@ data:
     max_cron_threads = 1
     without_demo = all
     proxy_mode = True
+    ; The pod serves the one database it is started with (-d). Without a
+    ; database list Odoo also refuses its database manager (/web/database/*)
+    ; and the db service's backup, drop, restore, duplicate and password
+    ; calls, whatever password they bring.
+    ;
+    ; admin_passwd, the master password, is not in this file: the container's
+    ; environment sets it (ODOO_ADMIN_PASSWD, from the app's Secret), and
+    ; Odoo's environment takes precedence over this file.
+    list_db = False
   # Who the tenant is (valueMapping.platform.organizationKey) and the
   # shell script that writes it onto the company once.
   organization.json: {{ .Values.organization | default dict | toJson | quote }}
