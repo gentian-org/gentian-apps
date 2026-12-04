@@ -63,7 +63,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.2"
+  version: "0.1.3-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -201,16 +201,18 @@ spec:
         relation: can_launch
 
   # The default -- scale to zero, dump the database, copy the bucket -- is
-  # right: Vikunja keeps nothing else. Only the check after a restore is
-  # declared: Vikunja's own diagnosis, which reaches the database, writes to
-  # the bucket and asks the realm, and exits non-zero when any of it fails.
+  # right: Vikunja keeps nothing else. Only the check after a restore (and
+  # after an update) is declared: Vikunja's health check, which reaches the
+  # database and asks the running API server, and exits non-zero when either
+  # fails. Not "vikunja doctor": it also dials the mail server, so a mail relay
+  # the app cannot reach rolled back an update of a healthy Vikunja.
   backup:
     quiesce:
       container: vikunja
     restore:
       verify:
         - /app/vikunja/vikunja
-        - doctor
+        - healthcheck
 
   # Customization ladder — see customization.md
   customization:
