@@ -36,7 +36,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.12-dev"
+  version: "0.5.13-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -56,7 +56,7 @@ spec:
     chart:
       repository: oci://ghcr.io/gentian-org/charts
       name: odoo
-      version: "0.1.28"
+      version: "0.1.29-develop.caffc8e"
 
     valueMapping:
       oidc:
