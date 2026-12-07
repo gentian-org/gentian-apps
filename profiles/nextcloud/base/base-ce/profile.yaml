@@ -389,7 +389,6 @@ spec:
           - name: gentian-sensitive
             mountPath: /etc/gentian
             readOnly: true
-            readOnly: true
           - name: gentian-mail-passwords
             mountPath: /etc/gentian-mail
             readOnly: true
