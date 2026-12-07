@@ -22,11 +22,6 @@ updates:
       python-minor-patch:
         update-types: ["minor", "patch"]
 
-  - package-ecosystem: pip
-    directory: /images/nextcloud-mcp
-    schedule:
-      interval: weekly
-
   - package-ecosystem: npm
     directories:
       - /apps/_template/frontend
@@ -51,7 +46,6 @@ updates:
       - /apps/_template/frontend
       - /images/gentian-sidecar-git-modules
       - /images/gentian-sidecar-sso-saml
-      - /images/nextcloud-mcp
       - /images/xwiki
       - /images/open-webui
     schedule:

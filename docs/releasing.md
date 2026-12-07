@@ -23,7 +23,7 @@ catalog build, chart lint and packaging, image builds. What differs is what is p
 name, so a build of `develop` cannot overwrite anything a released catalog pins. The naming is
 [gentian-ui](https://github.com/gentian-org/gentian-ui)'s.
 
-A chart from `develop` whose only image is built here (the git-modules sidecar, `nextcloud-mcp`) names
+A chart from `develop` whose only image is built here (the git-modules sidecar) names
 that commit's `develop-<sha7>` image instead of the tag in its `values.yaml`.
 
 The sign-in sidecar (`images/gentian-sidecar-sso-saml`) has no chart: the platform runs it, and
