@@ -32,7 +32,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.8"
+  version: "0.5.9-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -160,6 +160,15 @@ spec:
       workers:
         default:
           maxThreads: 2
+          # The background worker holds about 600Mi at rest, above the
+          # chart's 512Mi; the limits are the chart's.
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "768Mi"
+            limits:
+              cpu: "4"
+              memory: "4Gi"
 
       # The request is what the web container holds at rest, with headroom;
       # the limit is what it may grow to. The chart gives its hocuspocus
