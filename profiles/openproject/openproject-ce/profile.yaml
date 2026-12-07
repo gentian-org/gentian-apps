@@ -32,7 +32,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.9-dev"
+  version: "0.5.10-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -228,12 +228,18 @@ spec:
           password_reset: "false"
           locked: true
         useTmpVolumes: true
-        # Two per pod, /tmp and /app/tmp, each counted against the tenant's
-        # storage quota, and a finished seeder keeps its own for a day. They
-        # hold caches and uploads in transit (attachments default to 5 MB at
-        # most); the chart's 5Gi each would have the release's four pods take
-        # 40Gi, and an upgrade's new pods be refused theirs.
+        # Two per pod, /tmp and /app/tmp, generic ephemeral volumes that the
+        # pod owns, each counted against the tenant's storage quota, and a
+        # finished seeder keeps its own for a day. They hold caches and uploads
+        # in transit (attachments default to 5 MB at most); the chart's 5Gi
+        # each would have the release's four pods take 40Gi, and an upgrade's
+        # new pods be refused theirs.
         tmpVolumesStorage: "1Gi"
+        # The platform's scratch class: the cluster's default class, but its
+        # volume is deleted with the claim. A default class that reclaims with
+        # Retain would keep two volumes per replaced pod until the cloud's
+        # volume quota refuses the next one.
+        tmpVolumesStorageClassName: gentian-scratch
 
       ingress:
         enabled: false
