@@ -47,8 +47,10 @@ _fetched = 0.0
 _source = ""
 
 
-class Refused(Exception):
-    """The token is not good here. The message names no part of the token."""
+class Refused(exceptions.AuthenticationFailed):
+    """The token is not good here, and the API answers 401 with the message.
+    Each message is a fixed sentence of this module and names no part of the
+    token."""
 
 
 def issuer() -> str:
@@ -161,12 +163,7 @@ class RealmTokenAuthentication(authentication.BaseAuthentication):
             raise exceptions.AuthenticationFailed(
                 "The bearer token is malformed."
             ) from None
-        try:
-            claims = verify(token)
-        except Refused as refused:
-            raise exceptions.AuthenticationFailed(
-                f"The token is refused: {refused}."
-            ) from None
+        claims = verify(token)
         account = (
             SocialAccount.objects.select_related("user")
             .filter(provider=provider(), uid=claims["sub"])
