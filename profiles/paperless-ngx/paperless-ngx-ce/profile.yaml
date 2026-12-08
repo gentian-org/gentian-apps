@@ -4,9 +4,9 @@
 # Source: no upstream Helm chart exists for Paperless-ngx (docker compose
 #   only), so this profile is backed by a first-party Gentian chart:
 #   charts/paperless-ngx/ (the pattern of charts/docmost and charts/mathesar —
-#   see docs/app-profile-guide.md §2). The chart wraps the
-#   official ghcr.io/paperless-ngx/paperless-ngx image unmodified, started as
-#   its own non-root user, with a pod-local Redis as its broker (the chart's
+#   see docs/app-profile-guide.md §2). The chart runs
+#   ghcr.io/gentian-org/paperless-ngx (images/paperless-ngx): upstream's image
+#   with Gentian's sign-in rules added, started as its own non-root user, with a pod-local Redis as its broker (the chart's
 #   values.yaml says why not the shared one).
 #
 # ── Sign-in: the tenant's realm, through django-allauth ─────────────────────
@@ -14,8 +14,11 @@
 # chart configures from the realm client this profile asks for below. An
 # account is made at a person's first sign-in from the realm's claims
 # (PAPERLESS_SOCIAL_AUTO_SIGNUP); Paperless' own password form is switched
-# off and its sign-in page sends people straight to the realm. The API still
-# takes basic auth and tokens, which is what the technical accounts use.
+# off and its sign-in page sends people straight to the realm. The image
+# takes no person's password anywhere, and no API token of Paperless's. The
+# API takes a person's access token of the realm made out to this profile
+# (extraValues.realmTokens), and the technical account's basic credentials,
+# which the Jobs below use.
 #
 # ── Who administers Paperless ───────────────────────────────────────────────
 # Who holds the role admin on this app,
@@ -67,7 +70,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.5-dev"
+  version: "0.5.6-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -91,7 +94,7 @@ spec:
       name: paperless-ngx
       # The released chart; on develop a -develop.<sha7> build of it
       # (docs/releasing.md).
-      version: "0.1.1"
+      version: "0.1.2-develop.3b17ea0"
 
     valueMapping:
       oidc:
@@ -121,6 +124,18 @@ spec:
     extraValues:
       fullnameOverride: "paperless-ngx-ce"
       appUrl: "https://documents.${TENANT_DOMAIN}"
+
+      # images/paperless-ngx: on develop the develop-<sha7> build CI
+      # published, the IMAGE_TAG of versions.env in a release
+      # (docs/releasing.md).
+      image:
+        tag: "develop-3b17ea0"
+
+      # The API takes a person's access token of the realm made out to this
+      # profile, which is what an agent bridge calls Paperless with: the
+      # realm's scope app-paperless-ngx-ce puts the profile's name into aud.
+      realmTokens:
+        audience: "paperless-ngx-ce"
 
       oidc:
         enabled: true
@@ -493,9 +508,9 @@ spec:
         - contract: documents-api
           protocol: http-json
           path: /api/
-          # HTTP basic auth or a token of an existing Paperless account; not
-          # the realm's tokens. The profile's own Jobs are such clients.
-          auth: http-basic-or-token
+          # A person's access token of the realm, made out to this profile
+          # (extraValues.realmTokens).
+          auth: oidc-token-exchange
     repackage:
       chartOwnership: gentian-owned
     patch:
