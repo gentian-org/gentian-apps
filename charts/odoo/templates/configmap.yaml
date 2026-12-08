@@ -21,6 +21,11 @@ data:
     xmlrpc_port = {{ .Values.service.port }}
     workers = 0
     max_cron_threads = 1
+    ; The app's database role holds at most 25 connections on the shared
+    ; server (the platform default). Odoo's own pool defaults to 64, so
+    ; under load the server refused it. 20 keeps the pool below the role's
+    ; limit with room for one-off jobs on the same role.
+    db_maxconn = 20
     without_demo = all
     proxy_mode = True
     ; The pod serves the one database it is started with (-d). Without a
