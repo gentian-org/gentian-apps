@@ -79,7 +79,7 @@ profile, its chart and its image build. A new app is not accepted without one.
 What belongs to no single app is Apache-2.0
 ([LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)): `scripts/`,
 `contracts/`, `docs/`, the CI workflows, `apps/_template`, the
-sidecar charts and images, and `images/nextcloud-mcp`.
+sidecar charts and images.
 
 ## Guides
 

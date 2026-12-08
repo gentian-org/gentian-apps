@@ -29,21 +29,11 @@
 # the Job says so and promotes them on a later run, after their first
 # sign-in.
 #
-# ── The MCP companion (spec.extensions) ─────────────────────────────────────
-# images/paperless-ngx-mcp, deployed beside the app as its own release,
-# reached inside the namespace at paperless-ngx-mcp:8765/mcp (streamable
-# HTTP). It lets an agent search and read documents' OCR text and metadata,
-# upload a scan, tag a document and set its custom fields -- the surface a
-# workflow needs to take a scanned letter through a model into another app.
-# It authenticates as its own ordinary Paperless account, "mcp-service",
-# never the superuser and never the person asking. The post-install hook
-# makes that account with the permissions the tools need and adds a
-# Paperless workflow that shares every newly consumed document with it:
-# Paperless shows a document only to its owner and to whom it is shared
-# with, so without the workflow the agent would see nothing a person
-# uploaded. Nothing outside the namespace reaches the companion, and the
-# platform wires no authentication for MCP yet (gentian-os
-# docs/concepts/agentic-ai.md §3).
+# ── Agents ──────────────────────────────────────────────────────────────────
+# No tool server runs beside Paperless and no account of Paperless's is kept
+# for agents. An agent calls Paperless through an agent bridge, which holds no
+# credential of Paperless's: it calls the REST API with the token of the
+# person it acts for, and Paperless decides by that person's rights.
 #
 # ── Paperless' own AI features ──────────────────────────────────────────────
 # Off. Paperless 3 can ask a model for title, tag and correspondent
@@ -58,19 +48,13 @@
 #     database host/port/name/user/password (valueMapping.database)
 #     OIDC issuer and client secret (valueMapping.oidc)
 #     smtp host/port/user/password (valueMapping.smtp)
-#   Generated (3), secrets.generated:
+#   Generated (2), secrets.generated:
 #     secret_key           → secretKey: Django's SECRET_KEY; pinned, or every
 #                            session dies at each restart
 #     admin_password       → admin.password: the technical superuser
 #                            "gentian-bootstrap-admin" Paperless makes at
 #                            first start. Nobody signs in as it; the two Jobs
 #                            below authenticate as it
-#     mcp_service_password → mcp.servicePassword: the MCP companion's own
-#                            account. The post-install hook sets it in
-#                            Paperless and the companion reads it from this
-#                            profile's credentials Secret (key
-#                            internal-mcp_service_password), so both sides
-#                            hold one value
 apiVersion: gentianos.io/v1alpha1
 kind: ComponentProfile
 metadata:
@@ -83,7 +67,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.4"
+  version: "0.5.5-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -207,16 +191,6 @@ spec:
       # person sets up in Paperless with a mailbox of their own.
       mail:
         smtp: {}
-      # A declaration only (gentian-os docs/concepts/agentic-ai.md §3): the
-      # platform registers nothing and wires no authentication. The server
-      # is not on the app's own Service but on the companion's,
-      # paperless-ngx-mcp:8765, inside the namespace; auth "none" says what
-      # the endpoint expects of a caller, which the namespace boundary is
-      # what stands in for.
-      mcp:
-        enabled: true
-        endpoint: /mcp
-        auth: none
 
   provides:
     - name: document-archive
@@ -236,8 +210,6 @@ spec:
         valuePath: "secretKey"
       - name: admin_password
         valuePath: "admin.password"
-      - name: mcp_service_password
-        valuePath: "mcp.servicePassword"
 
   expose:
     - name: web
@@ -257,37 +229,12 @@ spec:
         image: assets/tile.png
         relation: can_launch
 
-  extensions:
-    - name: mcp
-      chart:
-        repository: oci://ghcr.io/gentian-org/charts
-        name: paperless-ngx-mcp
-        # The released chart, as the app's chart above. The image is named
-        # here so that validate-image-tags checks it against the registry.
-        version: "0.1.0"
-      extraValues:
-        image:
-          repository: ghcr.io/gentian-org/paperless-ngx-mcp
-          tag: "0.1.0"
-        paperlessUrl: http://paperless-ngx-ce:8000
-        paperlessUser: mcp-service
-        # This profile's own credentials Secret, where the platform keeps
-        # secrets.generated: the one value the post-install hook sets in
-        # Paperless.
-        passwordSecret:
-          name: paperless-ngx-ce-sensitive-values
-          key: internal-mcp_service_password
-        readOnly: false
-      stableServiceName: paperless-ngx-mcp
-      stableServicePort: 8765
-
   hooks:
     # Bootstrap over Paperless' own REST API, as the technical superuser the
-    # image made at first start: the MCP companion's account with the
-    # permissions its tools need, and the workflow that shares each newly
-    # consumed document with that account. Idempotent: it converges both to
-    # what is declared here and changes nothing once they match. Exits
-    # non-zero until Paperless answers, and the platform retries.
+    # image made at first start: the group every person's account is in, with
+    # its permissions. Idempotent: it converges to what is declared here and
+    # changes nothing once it matches. Exits non-zero until Paperless
+    # answers, and the platform retries.
     #
     # The Job runs on the app's own image for Python; everything it needs is
     # in the chart's environment Secret (envFrom), under the names the chart
@@ -308,9 +255,14 @@ spec:
         URL = "http://paperless-ngx-ce:8000"
         ADMIN = os.environ["PAPERLESS_ADMIN_USER"]
         ADMIN_PASSWORD = os.environ["PAPERLESS_ADMIN_PASSWORD"]
-        MCP_USER = os.environ["PAPERLESS_MCP_USER"]
-        MCP_PASSWORD = os.environ["PAPERLESS_MCP_PASSWORD"]
-        WORKFLOW = "Gentian: share new documents with the MCP agent"
+        # What an earlier build made for its tool server: a shared account
+        # every new document was shared with. No account of Paperless's calls
+        # Paperless for an agent any more: the workflow goes, and the account
+        # is switched off with no permissions. Not deleted: a document it
+        # uploaded is its own, and a document whose owner is deleted has
+        # none, which Paperless shows to everybody.
+        SHARED_ACCOUNT = "mcp-service"
+        SHARING_WORKFLOW = "Gentian: share new documents with the MCP agent"
         # The group every person's account is in: the chart's
         # PAPERLESS_SOCIAL_ACCOUNT_DEFAULT_GROUPS names it for accounts made
         # from now on, and this hook puts the ones made before into it.
@@ -330,14 +282,6 @@ spec:
         ] + [
             "view_uisettings", "add_uisettings", "change_uisettings",
             "view_paperlesstask", "change_paperlesstask",
-        ]
-        # What the companion's tools do, and nothing more: read and file
-        # documents, make a tag, read the filing vocabulary and its own tasks.
-        PERMISSIONS = [
-            "view_document", "add_document", "change_document",
-            "view_tag", "add_tag",
-            "view_correspondent", "view_documenttype", "view_storagepath",
-            "view_customfield", "view_note", "add_note", "view_paperlesstask",
         ]
 
         def api(method, path, body=None):
@@ -372,71 +316,6 @@ spec:
             say("the technical superuser does not exist yet; retrying later")
             sys.exit(1)
 
-        # The companion's account. The password is re-set every run so that
-        # the account always holds the value the companion reads.
-        found = api("GET", "/api/users/?username__iexact=" + MCP_USER).get("results") or []
-        body = {
-            "username": MCP_USER,
-            "email": MCP_USER + "@internal.invalid",
-            "first_name": "MCP",
-            "last_name": "agent",
-            "password": MCP_PASSWORD,
-            "is_active": True,
-            "is_staff": False,
-            "is_superuser": False,
-            "user_permissions": PERMISSIONS,
-        }
-        if found:
-            uid = found[0]["id"]
-            api("PATCH", "/api/users/%d/" % uid, body)
-            say("the companion's account is as declared")
-        else:
-            uid = api("POST", "/api/users/", body)["id"]
-            say("made the companion's account")
-
-        # The workflow that shares each consumed document with that account.
-        # Trigger 1 is "consumption started", on every source (consume folder,
-        # API, mail, web) and every file name (a consumption trigger must
-        # filter on something; "*" is the filter that matches all); action 1
-        # is an assignment, here of view and change for the one user. Found
-        # by name: Paperless keys workflows by id.
-        workflows = []
-        page = "/api/workflows/?page_size=100"
-        while page:
-            data = api("GET", page)
-            workflows.extend(data.get("results", []))
-            page = data.get("next")
-            if page:
-                page = page[page.index("/api/"):]
-        mine = [w for w in workflows if w.get("name") == WORKFLOW]
-        actions = [{
-            "type": 1,
-            "assign_view_users": [uid],
-            "assign_change_users": [uid],
-        }]
-        triggers = [{"type": 1, "sources": [1, 2, 3, 4], "filter_filename": "*"}]
-        if mine:
-            w = mine[0]
-            have = w.get("actions") or []
-            ok = (
-                w.get("enabled")
-                and len(have) == 1
-                and have[0].get("type") == 1
-                and uid in (have[0].get("assign_view_users") or [])
-                and uid in (have[0].get("assign_change_users") or [])
-            )
-            if ok:
-                say("the sharing workflow is as declared")
-            else:
-                api("PATCH", "/api/workflows/%d/" % w["id"], {"enabled": True, "triggers": triggers, "actions": actions})
-                say("repaired the sharing workflow")
-        else:
-            api("POST", "/api/workflows/", {
-                "name": WORKFLOW, "order": 0, "enabled": True,
-                "triggers": triggers, "actions": actions,
-            })
-            say("made the sharing workflow")
-
         def every(path):
             out = []
             page = path + ("&" if "?" in path else "?") + "page_size=100"
@@ -461,15 +340,25 @@ spec:
             else:
                 say("the group %s is as declared" % MEMBERS)
 
+        # The shared account and the workflow that shared every new document
+        # with it.
+        for w in every("/api/workflows/"):
+            if w.get("name") == SHARING_WORKFLOW:
+                api("DELETE", "/api/workflows/%d/" % w["id"])
+                say("removed the workflow that shared every document with %s" % SHARED_ACCOUNT)
+        for u in every("/api/users/?username__iexact=" + SHARED_ACCOUNT):
+            if u["username"] == SHARED_ACCOUNT and (u.get("is_active") or u.get("user_permissions")):
+                api("PATCH", "/api/users/%d/" % u["id"], {"is_active": False, "user_permissions": []})
+                say("switched off the shared account %s" % SHARED_ACCOUNT)
+
         # Every person's account in it. Paperless applies its default group
         # only when an account is made, so an account from before this group
-        # existed is added here. The two technical accounts are left out:
-        # the superuser already may do everything, and the companion's
-        # account has the narrower permissions above. Nobody is taken out of
-        # the group, and no other group of an account is touched.
+        # existed is added here. The technical superuser is left out: it
+        # already may do everything. Nobody is taken out of the group, and no
+        # other group of an account is touched.
         added = 0
         for u in every("/api/users/"):
-            if u["username"] in (ADMIN, MCP_USER) or gid in (u.get("groups") or []):
+            if u["username"] in (ADMIN, SHARED_ACCOUNT) or gid in (u.get("groups") or []):
                 continue
             api("PATCH", "/api/users/%d/" % u["id"], {"groups": sorted(set(u.get("groups") or []) | {gid})})
             added += 1
@@ -492,8 +381,8 @@ spec:
       # already matches is left alone. An account exists only after the
       # person's first sign-in (allauth makes it then, and would not link a
       # pre-made one), so a member without one is named and promoted on a
-      # later run. The two technical accounts are never touched: the
-      # superuser this very call authenticates as, and the MCP companion's.
+      # later run. The technical superuser this very call authenticates as is
+      # never touched.
       syncJob:
         image: ghcr.io/paperless-ngx/paperless-ngx:3.3.3
         # Bound key by key, not envFrom: the Secret's keys are hyphenated and
@@ -513,7 +402,7 @@ spec:
           PASSWORD = os.environ["ADMIN_PASSWORD"]
           APP = os.environ["GENTIAN_APP"]
           URL = "http://%s:8000" % APP
-          KEEP = {USER, "mcp-service"}
+          KEEP = {USER}
 
           def api(method, path, body=None):
               token = base64.b64encode(("%s:%s" % (USER, PASSWORD)).encode()).decode()
@@ -571,7 +460,7 @@ spec:
   # only the deviations are here.
   backup:
     quiesce:
-      # Where the commands below run: the MCP sidecar has its own pod.
+      # Where the commands below run: the app's container, not its broker's.
       container: paperless
     volumes:
       # The full-text index (Tantivy, under data/index) is rebuilt in full by
@@ -595,7 +484,7 @@ spec:
   customization:
     grade: C
     rubricScore: 4
-    supportedRungs: [L0, L4]
+    supportedRungs: [L0, L4, L5]
     ladderDocs: https://github.com/gentian-org/gentian-apps/blob/main/profiles/paperless-ngx/paperless-ngx-ce/customization.md
     configure:
       hotReload: false
@@ -605,7 +494,7 @@ spec:
           protocol: http-json
           path: /api/
           # HTTP basic auth or a token of an existing Paperless account; not
-          # the realm's tokens. The MCP companion is one such client.
+          # the realm's tokens. The profile's own Jobs are such clients.
           auth: http-basic-or-token
     repackage:
       chartOwnership: gentian-owned
