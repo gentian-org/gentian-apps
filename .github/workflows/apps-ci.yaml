@@ -442,6 +442,7 @@ jobs:
         uses: ./.github/actions/image
         with:
           dir: images/crafting-apps
+          platforms: linux/amd64,linux/arm64
           contexts: |
             app-host=images/app-host
           publish: ${{ needs.release-gate.outputs.publish }}
