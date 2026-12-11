@@ -23,7 +23,7 @@ app.kubernetes.io/name: {{ include "paperless-ngx.name" . }}
 
 {{/*
 The hosts Django answers: the public one, this chart's Service (by which the
-MCP companion and the bootstrap Job call in), localhost for the kubelet's
+profile's Jobs and an agent bridge call in), localhost for the kubelet's
 probes, and whatever the values add.
 */}}
 {{- define "paperless-ngx.allowedHosts" -}}

@@ -1,0 +1,97 @@
+# Customization record — see gentian-os/docs/guides/app-customization.md §5
+#
+# Covers the sign-in rules our Paperless-ngx image carries
+# (images/paperless-ngx/gentian_paperless), gentian-apps#290.
+apiVersion: gentianos.io/v1alpha1
+kind: Customization
+metadata:
+  # Named after the profile it travels with. No namespace: a companion in a
+  # profile bundle states none, and the cluster puts it where its catalog
+  # is applied.
+  name: paperless-ngx-ce.realm-sign-in
+  labels:
+    gentianos.io/profile-name: paperless-ngx-ce
+spec:
+  summary: "People come in through the realm only, and the API takes a person's token of the realm"
+
+  target:
+    family: paperless-ngx
+    profile: paperless-ngx-ce
+    appVersion: "3.3.3"
+    chartVersion: "0.1.2"
+
+  rung: L5
+  scope: profile
+
+  rungJustification:
+    L0: >-
+      PAPERLESS_DISABLE_REGULAR_LOGIN switches off the password form only:
+      upstream documents that the Django admin's sign-in, HTTP basic
+      credentials and /api/token/ go on taking a person's password, and a
+      person can set one in their profile. No setting takes a bearer token of
+      an identity provider on the API; the remote-user header would trust
+      whoever can reach the pod.
+    L1: >-
+      The image runs /custom-cont-init.d scripts at start, but as the non-root
+      user the chart starts it as, and a script cannot change which
+      authentication classes Django loads.
+    L2: >-
+      A companion cannot change whom Paperless takes as signed in. Calling the
+      API from one means holding a credential of Paperless's, which is what
+      this removes.
+    L3: >-
+      Paperless's plugin surface is parsers. It has none for sign-in.
+    L4: >-
+      The chart decides the environment, not the code: every authentication
+      class and backend is fixed in paperless.settings.
+
+  upstreamFirst:
+    attempted: true
+    forwarded: not-needed
+    reason: >-
+      Upstream keeps password sign-in on the API on purpose
+      (paperless-ngx/paperless-ngx#13299, closed as not planned, and the
+      configuration reference says so). A token of the platform's realm on the
+      API is the platform's need, not upstream's.
+
+  artifacts:
+    - repo: gentian-org/gentian-apps
+      path: images/paperless-ngx/gentian_paperless
+      version: "3.3.3-gentian1"
+    - repo: gentian-org/gentian-apps
+      path: images/paperless-ngx
+      version: "3.3.3-gentian1"
+
+  origin:
+    authorship: gentian
+    repoOwnership: gentian
+    reviewedBy: platform-team
+    supportContract: none
+
+  owner: platform-team
+  created: 2026-12-07
+  reviewBy: 2027-06-07
+  exitCriteria: >-
+    None foreseen: the platform's sign-in stays the platform's. On every
+    Paperless-ngx upgrade: bump images/paperless-ngx/versions.env, the
+    Dockerfile's ARG and the chart's appVersion together. The image's test
+    stage runs gentian_paperless's tests against the new release's Django,
+    allauth, DRF and Paperless and fails the build when the settings module,
+    an authentication class or allauth's backend has changed under it.
+  upgradeRisk: medium
+  testedAgainst: ["3.3.3"]
+
+  security:
+    macWaivers: []
+    newEgress: []
+    handlesPersonalData: true
+
+  licensing:
+    effect: none
+    notes: >-
+      Paperless-ngx is GPL-3.0. The image adds one Python package under the
+      same license as the rest of what this repository holds for the app (the
+      profile's SPDX line) and changes no file of upstream's. Trust tier: the
+      guide reserves L5 for trustTier platform; Paperless-ngx stays certified
+      as an accepted exception until gentian-os#1064 settles which rung
+      obligations hold and enforces them, as Open WebUI does.

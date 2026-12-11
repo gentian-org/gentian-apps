@@ -2,19 +2,22 @@ nameOverride: paperless-ngx
 fullnameOverride: paperless-ngx-ce
 
 image:
-  # The official image, unmodified. No official Helm chart exists upstream
-  # (docker compose only), so this is a first-party Gentian chart wrapping it,
-  # the shape of charts/docmost and charts/mathesar. One container runs the
-  # web server, the consumer, the scheduler and the task worker under
-  # s6-overlay, as upstream's compose file runs it.
+  # Upstream's image with Gentian's sign-in rules added (images/paperless-ngx):
+  # people come in through the realm only, and the API takes a person's token
+  # of the realm (realmTokens below). Paperless's own code is upstream's. No
+  # official Helm chart exists upstream (docker compose only), so this is a
+  # first-party Gentian chart, the shape of charts/docmost and
+  # charts/mathesar. One container runs the web server, the consumer, the
+  # scheduler and the task worker under s6-overlay, as upstream's compose
+  # file runs it.
   #
   # Started as uid 1000, which is the image's own "paperless" user: upstream
   # documents the image as rootless-capable (setup.md, "user:"), and with no
   # root there is nothing for s6 to drop. The one thing that mode cannot do is
   # install extra OCR languages at start (PAPERLESS_OCR_LANGUAGES); the image
   # ships eng, deu, fra, ita and spa, which is what ocr.language may name.
-  repository: ghcr.io/paperless-ngx/paperless-ngx
-  tag: "3.3.3"
+  repository: ghcr.io/gentian-org/paperless-ngx
+  tag: "3.3.3-gentian1"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -25,8 +28,8 @@ appUrl: ""
 port: 8000
 
 # Hosts Django answers beyond the one in appUrl. The chart always adds its own
-# Service name and localhost: the MCP companion and the bootstrap Job reach
-# the app by Service name, and the kubelet's probes by localhost, and Django
+# Service name and localhost: the profile's Jobs and an agent bridge reach the
+# app by Service name, and the kubelet's probes by localhost, and Django
 # answers any other Host with a bare 400.
 extraAllowedHosts: []
 
@@ -77,7 +80,9 @@ secretKey: ""
 # The technical superuser Paperless creates at first start
 # (PAPERLESS_ADMIN_USER). Nobody signs in as it: the post-install Job and the
 # administrators' sync Job authenticate as it over the REST API, and people sign in
-# through the realm. Password from secrets.generated (admin_password).
+# through the realm. The image takes its password on the API alone, as HTTP
+# basic credentials, and nowhere else. Password from secrets.generated
+# (admin_password).
 admin:
   user: "gentian-bootstrap-admin"
   mail: "gentian-bootstrap-admin@internal.invalid"
@@ -100,19 +105,20 @@ oidc:
   issuer: ""
   scope: ["openid", "profile", "email"]
   # Paperless' own password form is switched off and its login page sends
-  # people straight to the realm. Django's admin and the API's basic auth are
-  # unaffected, which is what the technical account relies on.
+  # people straight to the realm. The image takes no person's password
+  # anywhere else either (images/paperless-ngx).
   disableRegularLogin: true
   redirectLoginToSso: true
 
-# The account the MCP companion (images/paperless-ngx-mcp) authenticates as.
-# Made by the profile's post-install Job as an ordinary user, never a
-# superuser; this chart only carries the password into the pod's Secret so
-# that Job can read it alongside the admin's. From secrets.generated
-# (mcp_service_password).
-mcp:
-  user: "mcp-service"
-  servicePassword: ""
+# A person's access token of the realm on the API: how an agent bridge calls
+# Paperless for a person, with no credential of Paperless's. Taken when it is
+# signed by the realm (oidc.issuer), made out to audience and an access
+# token, and the person has signed in here once (their account is found by
+# the token's subject). Empty, no token is taken.
+realmTokens:
+  # The name the realm makes such tokens out to: the profile's name, which is
+  # what the realm's scope app-<profile> puts into aud.
+  audience: ""
 
 ocr:
   # Tesseract codes, joined with +. Only languages in the image (see image

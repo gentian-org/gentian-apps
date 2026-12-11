@@ -27,6 +27,13 @@ image:
   tag: latest
   pullPolicy: IfNotPresent
 
+# The Secret the pod reads its credentials from: db-host, db-port, db-name,
+# db-user, db-password, oidc-issuer, oidc-client-id, oidc-client-secret and
+# internal-admin_password. Under a profile it is <profile>-sensitive-values,
+# which the platform fills; installed on its own, it is made by hand with the
+# same keys. internal-admin_password is Odoo's master password and the
+# password of its administrator (login admin); the pod does not start
+# without it.
 existingSecret:
   name: odoo-secrets
 

@@ -12,7 +12,7 @@ Framework: [gentian-os/docs/guides/app-customization.md](https://github.com/gent
 | Declared drop-in directories | 0 | The image runs scripts from `/custom-cont-init.d` at start, but `charts/paperless-ngx` mounts nothing there yet, and running as non-root it could not install packages anyway |
 | Documented plugin/addon API | 1 | Parser plugins since 3.0: a Python package under the `paperless_ngx.parsers` entry point ([advanced usage](https://docs.paperless-ngx.com/advanced_usage/)), "not supported by the maintainers" |
 | Plugin API versioned + deprecation policy | 0 | None stated |
-| Published HTTP API with a spec | 1 | [REST API](https://docs.paperless-ngx.com/api/), versioned by `Accept` header (10 today, older kept a year), OpenAPI schema served by the app; basic auth and tokens for machine clients — the MCP companion and both Jobs of this profile are built on it |
+| Published HTTP API with a spec | 1 | [REST API](https://docs.paperless-ngx.com/api/), versioned by `Accept` header (10 today, older kept a year), OpenAPI schema served by the app; both Jobs of this profile are built on it |
 | Upstream accepts patches | 1 | Active GitHub project, PR flow, GPL-3.0 |
 | Plugin ABI survives minor releases | 0 | Not promised |
 | Test harness for plugin authors | 0 | None |
@@ -23,17 +23,17 @@ Framework: [gentian-os/docs/guides/app-customization.md](https://github.com/gent
 |---|---|---|
 | **L0** Configure | yes | `spec.extraValues` → `charts/paperless-ngx` values → `PAPERLESS_*` environment (OCR languages and mode, time zone, polling, workers, AI) |
 | **L1** Drop-in | not yet | `/custom-cont-init.d` exists in the image; the chart does not mount it |
-| **L2** Companion | always | consume the REST API from a separate app with a Paperless account of its own. The MCP companion (`images/paperless-ngx-mcp`, `spec.extensions`) is one |
-| **L3** Extension | **no** | parser plugins exist upstream but need a package installed into the image, which this chart does not build; declare it once an image build exists |
-| **L4** Repackage | yes | first-party chart (`charts/paperless-ngx`, `chartOwnership: gentian-owned`) wrapping the unmodified upstream image + `extraValues` |
-| **L5** Patch | **no** | not permitted — no build pipeline for a patched image exists |
+| **L2** Companion | always | consume the REST API from a separate app. One that acts for a person, such as an agent bridge, calls it with that person's token of the realm and holds no credential of Paperless's |
+| **L3** Extension | **no** | parser plugins exist upstream and would go into `images/paperless-ngx`; none is declared |
+| **L4** Repackage | yes | first-party chart (`charts/paperless-ngx`, `chartOwnership: gentian-owned`) + `extraValues` |
+| **L5** Patch | yes | `images/paperless-ngx`: upstream's image with a Django package added and no file of upstream's changed. It carries the sign-in rules ([customizations/realm-sign-in.yaml](customizations/realm-sign-in.yaml)) |
 | **L6** Fork | **no** | not permitted |
 
 ## Notes
 
 Paperless-ngx ships no upstream Helm chart (docker compose only), so `charts/paperless-ngx` is a
-**first-party Gentian chart** wrapping the official, unmodified `ghcr.io/paperless-ngx/paperless-ngx`
-image, the shape of `charts/docmost` and `charts/mathesar`. `repackage.chartOwnership: gentian-owned`
+**first-party Gentian chart**, the shape of `charts/docmost` and `charts/mathesar`. It runs
+`ghcr.io/gentian-org/paperless-ngx`, built in `images/paperless-ngx` from upstream's image. `repackage.chartOwnership: gentian-owned`
 reflects that; there is no upstream chart repo to point `patch.buildRepo`/`fork.repo` at.
 
 **One container, one pod.** Upstream runs the web server, the consumer, the scheduler and the
@@ -47,7 +47,7 @@ this pod's alone, so the chart runs a Redis bound to `127.0.0.1` beside the app 
 asking for the shared cache (the chart's `values.yaml` has the reasoning).
 
 **Secrets reach the pod through one Secret** the chart renders (`paperless-ngx-ce-env`) and the
-container reads with `envFrom`: the database password, Django's key, the technical passwords and
+container reads with `envFrom`: the database password, Django's key, the technical password and
 the realm client's secret inside allauth's provider JSON (`PAPERLESS_SOCIALACCOUNT_PROVIDERS`
 takes the secret inline; there is no file or ref form for it). The profile's post-install Job
 reads the same Secret, so what it sets in Paperless is what the pod runs with.
@@ -71,12 +71,19 @@ settings and tasks) and adds the accounts made before it. Workflows, users, grou
 settings stay with the `admin` role. Which documents a member sees is still Paperless' own
 ownership and sharing.
 
-**The MCP companion** authenticates as the ordinary account `mcp-service`, made by
-`spec.hooks.postInstall` with exactly the model permissions its tools need. Paperless shows a
-document only to its owner and to whom it was shared with, and a document a person uploads is
-theirs, so the same hook adds a workflow that shares every newly consumed document with that
-account (view and change). Whether the companion may write at all is the extension's `readOnly`
-value; with it on, only the reading tools are offered.
+**People come in through the realm only.** Upstream switches off the password form
+(`PAPERLESS_DISABLE_REGULAR_LOGIN`) and nothing else: the Django admin's sign-in, HTTP basic
+credentials and `/api/token/` still take a person's password, and a person can set one in their
+profile. The image (`images/paperless-ngx`) starts with its own settings module, which imports
+upstream's and replaces who may sign in:
+
+- a session, made by the realm's sign-in alone;
+- on the API, a person's access token of the realm made out to this Paperless (`realmTokens` in
+  the chart), found by its subject among the accounts the realm's sign-in made. That is how an
+  agent bridge calls Paperless for a person;
+- HTTP basic credentials of the technical account, on the API only.
+
+No person's password, no API token of Paperless's and no remote-user header is taken.
 
 **Paperless' own AI features are off.** Enabling them means declaring `requires.services.llm`,
 mapping the gateway's address and key to the chart's `llm.*` values and naming a model the

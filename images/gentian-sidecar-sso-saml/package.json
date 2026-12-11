@@ -16,7 +16,7 @@
     "@node-saml/node-saml": "5.2.0",
     "@xmldom/xmldom": "0.8.15",
     "jsonwebtoken": "9.0.3",
-    "mysql2": "3.24.6",
+    "mysql2": "3.26.1",
     "pg": "8.23.1",
     "xml-crypto": "6.4.0",
     "xpath": "0.1.0"

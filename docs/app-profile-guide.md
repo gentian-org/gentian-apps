@@ -823,12 +823,15 @@ as such.
 
 ### 11.2 An extension is a chart beside the app
 
-A companion the app needs in its own namespace, an MCP server for example, is
-an entry of `spec.extensions`: a chart, its values, its own generated secrets,
-and a stable Service name and port the app reaches it by. It is deployed and
-removed with the app, shares its credentials Secret where the two must hold
-one value (Paperless-ngx's `mcp` extension and the account its hook creates),
+A companion the app needs in its own namespace is an entry of
+`spec.extensions`: a chart, its values, its own generated secrets, and a
+stable Service name and port the app reaches it by. It is deployed and removed
+with the app, shares its credentials Secret where the two must hold one value,
 and is reachable only inside the namespace.
+
+A tool server for agents is not an extension: it is an agent bridge, a profile
+of its own that holds no credential of the app and calls it with the token of
+the person a call is for (gentian-os `docs/concepts/bridges.md` §4.4).
 
 ### 11.3 A composition is the last resort
 
