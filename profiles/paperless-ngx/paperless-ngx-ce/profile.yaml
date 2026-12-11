@@ -70,7 +70,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.6-dev"
+  version: "0.5.6"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -94,7 +94,7 @@ spec:
       name: paperless-ngx
       # The released chart; on develop a -develop.<sha7> build of it
       # (docs/releasing.md).
-      version: "0.1.2-develop.3b17ea0"
+      version: "0.1.2"
 
     valueMapping:
       oidc:
@@ -129,7 +129,7 @@ spec:
       # published, the IMAGE_TAG of versions.env in a release
       # (docs/releasing.md).
       image:
-        tag: "develop-3b17ea0"
+        tag: "3.3.3-gentian1"
 
       # The API takes a person's access token of the realm made out to this
       # profile, which is what an agent bridge calls Paperless with: the
