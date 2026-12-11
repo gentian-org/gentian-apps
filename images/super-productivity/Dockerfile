@@ -15,9 +15,11 @@
 # upstream's files.
 
 ARG SP_IMAGE
-FROM ${SP_IMAGE} AS upstream
+# The build is the same files on every platform, so this stage runs on the
+# builder's own and needs no emulation for another.
+FROM --platform=$BUILDPLATFORM ${SP_IMAGE} AS upstream
 
-FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS site
+FROM --platform=$BUILDPLATFORM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS site
 COPY --from=upstream /usr/share/nginx/html /site
 COPY prefill-caldav.sh /usr/local/bin/prefill-caldav
 RUN prefill-caldav /site

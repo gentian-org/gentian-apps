@@ -5,7 +5,9 @@
 # unchanged from unprivileged nginx: the app runs in the browser, the pod runs
 # no application code. The release and its checksum are pinned in versions.env.
 
-FROM docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6 AS site
+# The build is the same files on every platform, so this stage runs on the
+# builder's own and needs no emulation for another.
+FROM --platform=$BUILDPLATFORM docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6 AS site
 ARG VECTORCRAFT_VERSION
 ARG VECTORCRAFT_WEB_SHA256
 USER root

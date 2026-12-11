@@ -277,6 +277,7 @@ jobs:
         uses: ./.github/actions/image
         with:
           dir: images/paperless-ngx
+          platforms: linux/amd64,linux/arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
           args: |
@@ -386,6 +387,7 @@ jobs:
         uses: ./.github/actions/image
         with:
           dir: images/uno-calculator
+          platforms: linux/amd64,linux/arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
           args: |
@@ -495,6 +497,7 @@ jobs:
         uses: ./.github/actions/image
         with:
           dir: images/vectorcraft
+          platforms: linux/amd64,linux/arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
           args: |
@@ -542,6 +545,7 @@ jobs:
         uses: ./.github/actions/image
         with:
           dir: images/super-productivity
+          platforms: linux/amd64,linux/arm64
           contexts: |
             app-host=images/app-host
           publish: ${{ needs.release-gate.outputs.publish }}
@@ -590,6 +594,7 @@ jobs:
         uses: ./.github/actions/image
         with:
           dir: images/mailcraft
+          platforms: linux/amd64,linux/arm64
           contexts: |
             app-host=images/app-host
           publish: ${{ needs.release-gate.outputs.publish }}
@@ -1080,6 +1085,7 @@ jobs:
         uses: ./.github/actions/image
         with:
           dir: images/roundcube
+          platforms: linux/amd64,linux/arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
           args: |
@@ -1113,6 +1119,8 @@ jobs:
         uses: ./.github/actions/image
         with:
           dir: images/gentian-sidecar-git-modules
+          platforms: linux/amd64,linux/arm64
+          emulate: arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
           refs: |
