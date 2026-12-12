@@ -61,8 +61,21 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.0"
+  version: "0.1.1"
   launch: tile
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum.
+  upstream:
+    - name: gridcraft-web
+      source: github-releases
+      repository: storytold/gridcraft
+      asset: gridcraft-web-{version}.zip
+      versionFile: images/gridcraft/versions.env
+      key: CRAFT_VERSION
+      scheme: semver-0
+      checksum: upstream-checksum-file
+      checksumKey: CRAFT_WEB_SHA256
+      maintainer: brandli
   package:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"

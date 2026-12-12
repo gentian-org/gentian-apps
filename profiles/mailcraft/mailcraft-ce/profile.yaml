@@ -61,8 +61,21 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.1"
+  version: "0.1.2"
   launch: tile
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum.
+  upstream:
+    - name: mailcraft-web
+      source: github-releases
+      repository: UCS-Care-Group/mailcraft
+      asset: mailcraft-web-{version}.zip
+      versionFile: images/mailcraft/versions.env
+      key: MAILCRAFT_VERSION
+      scheme: semver-0
+      checksum: upstream-checksum-file
+      checksumKey: MAILCRAFT_WEB_SHA256
+      maintainer: brandli
   package:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"

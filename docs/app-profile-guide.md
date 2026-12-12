@@ -332,6 +332,29 @@ image tag. On `develop`, that is the `<version>-develop.<sha7>` chart and the
 into `main`, the profile goes back to plain versions ([releasing.md](releasing.md)).
 CI checks that every chart and image a profile names exists where it says.
 
+**Say where it comes from upstream.** `spec.upstream` lists the sources the app is built
+from: where the releases are published, where the catalog pins the version, and how a new
+release is verified (gentian-os `docs/guides/custom-catalogs.md` §4.1 has every field). It is
+what `scripts/upstream.py` follows ([releasing.md](releasing.md#upstream-updates)):
+
+```yaml
+  upstream:
+    - name: wordcraft-web
+      source: github-releases
+      repository: storytold/wordcraft
+      asset: wordcraft-web-{version}.zip
+      versionFile: images/wordcraft/versions.env
+      key: CRAFT_VERSION
+      scheme: semver-0                    # a new 0.x minor breaks
+      checksum: upstream-checksum-file    # the release's SHA256SUMS.txt
+      checksumKey: CRAFT_WEB_SHA256
+      maintainer: brandli
+      # hold: {reason: "0.22 drops the file API the host relies on (#600)"}
+```
+
+`scripts/upstream.py check` runs in CI and refuses an entry it cannot follow: today that
+is a GitHub release with an asset, verified by its checksum file or the asset's own hash.
+
 ### 4.7 Which way in, which way out
 
 Declare the narrowest way that serves the need.
