@@ -42,7 +42,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -66,14 +65,13 @@ _spec.loader.exec_module(_vit)
 def built_platforms() -> dict[str, list[str]]:
     """<name> -> the architectures its build job in apps-ci.yaml builds."""
     out: dict[str, list[str]] = {}
-    jobs = re.split(r"(?m)^  (?=[a-z0-9-]+:\s*$)", WORKFLOW.read_text())
-    for job in jobs:
-        if "./.github/actions/image" not in job:
-            continue
-        m = re.search(r"(?m)^\s+platforms:\s*(\S+)\s*$", job)
-        archs = sorted({p.split("/")[1] for p in m.group(1).split(",")}) if m else ["amd64"]
-        for name in re.findall(r"\$\{\{\s*env\.IMAGE_ORG\s*\}\}/([a-z0-9][a-z0-9._/-]*):", job):
-            out[name] = archs
+    jobs = (yaml.safe_load(WORKFLOW.read_text()) or {}).get("jobs") or {}
+    for job_name, name, _ in _vit.image_builds():
+        platforms = ""
+        for step in jobs[job_name].get("steps") or []:
+            if step.get("uses") == "./.github/actions/image":
+                platforms = str((step.get("with") or {}).get("platforms") or "")
+        out[name] = sorted({p.split("/")[1] for p in platforms.split(",")}) if platforms else ["amd64"]
     return out
 
 
