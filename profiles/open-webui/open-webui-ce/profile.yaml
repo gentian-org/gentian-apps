@@ -47,7 +47,27 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.5"
+  version: "0.5.6"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum.
+  upstream:
+    - name: open-webui-source
+      source: github-tags
+      repository: open-webui/open-webui
+      versionFile: images/open-webui/versions.env
+      key: OPEN_WEBUI_VERSION
+      scheme: semver-0
+      checksum: commit
+      checksumKey: OPEN_WEBUI_COMMIT
+      maintainer: brandli
+    - name: open-webui-image
+      source: oci
+      repository: ghcr.io/open-webui/open-webui
+      versionFile: images/open-webui/versions.env
+      key: OPEN_WEBUI_IMAGE
+      scheme: semver-0
+      checksum: digest
+      maintainer: brandli
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half

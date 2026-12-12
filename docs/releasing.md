@@ -69,26 +69,51 @@ profile's tag.
 
 ## Upstream updates
 
-A profile's `spec.upstream` says where each of its sources is released and where the
-version is pinned. `scripts/upstream.py` reads it and runs [updatecli](https://www.updatecli.io)
-with it, from `.github/workflows/upstream.yaml`:
+A profile's `spec.upstream` says where each of its sources is released, where the version is
+pinned and how a release is verified. `scripts/upstream.py` reads it and runs
+[updatecli](https://www.updatecli.io) with it, from `.github/workflows/upstream.yaml`:
 
 | When | What |
 |---|---|
-| every day | The dashboard issue **Upstream** (label `upstream-update`): per source, the version pinned, the newest release, the newest one that is due, and whether it is held. |
-| the 1st of every month | One pull request into `develop` with every update that is due. A release is due once it is seven days old. |
+| every day | The dashboard issue **Upstream** (label `upstream-update`): per source, the version pinned, the newest release, the newest one that is due, whether it is held, and whether upstream moved the pinned tag. |
+| the 1st of every month | One pull request into `develop`, from the branch `upstream/updates`, with every update that is due. A release is due once it is seven days old. |
 | by hand | Either of the two, now. |
 
-The pull request sets, per source:
-- the version and its checksum, recomputed from the release;
-- `IMAGE_TAG`, where it is the version;
-- the patch version of the chart packaged beside the image.
+An entry is three independent answers, and the script has one piece per answer. A new app
+combines pieces that exist; a new channel adds one piece.
+
+| Answer | Field | Pieces |
+|---|---|---|
+| Where releases are listed | `source` | `github-releases`, `github-tags`, `oci` |
+| Where the catalog pins it | `versionFile`, `key` | a variable of an env file; a dotted path in a YAML file such as a chart's `values.yaml`. The value is a bare version (`0.18.1`), a tag (`8.1.11-alpine`) or an image reference (`repository:tag@sha256:…`). |
+| How a release is verified | `checksum`, `checksumKey` | `upstream-checksum-file` and `sha256-of-asset` for a release asset, `commit` for a tag, `digest` for an image |
+
+An image tag keeps its flavor: a pin of `1.7.7-apache-nonroot` follows only tags that end in
+`-apache-nonroot`, and `v20.1.0` only tags that start with `v`.
+
+The pull request sets, per source, the version and its checksum, read from upstream. From
+those it derives:
+- `IMAGE_TAG` of the image the version file builds. It starts with the version of the app the
+  image is of: when that moved, the tag takes the new version and its build counter starts
+  over (`1.7.7-2` → `1.7.8-1`); when something else in the image moved, the counter goes up
+  (`1.7.7-1` → `1.7.7-2`).
+- the patch version of every chart that is packaged beside a changed image or whose values
+  changed.
+
+Sources that are one release seen twice move together or not at all: the tag an image is
+built from and the upstream image it is put on, for instance. They are the entries of one
+version file whose version `IMAGE_TAG` starts with.
 
 An update that breaks by the source's `scheme` is named in the title: a new major, and with
 `semver-0` also a new 0.x minor. A source with a `hold` is reported with its reason and never
 updated. The workflow starts Apps CI on the pull request's branch, since a pull request it opens
 starts no workflow itself. A profile on `develop` keeps pinning its released chart; it moves to
 the new one as for any chart change (above).
+
+The dashboard marks a source whose pinned tag upstream has moved: the checksum upstream
+gives for the pinned version is no longer the pinned one. For an image that is a rebuild of
+the same version; for a commit or an asset it means the release was replaced, and the build
+fails until a person has looked.
 
 To run it by hand, ahead of a release for instance, use **Actions → Upstream → Run workflow**,
 or:
@@ -100,8 +125,12 @@ gh workflow run upstream.yaml -f mode=report                           # the das
 ```
 
 A pull request started by hand takes a release as soon as it is out: a person chose to run it.
-Locally, `python3 scripts/upstream.py report` prints the dashboard, with updatecli on `PATH` and
-`GITHUB_TOKEN` set.
+Locally, with updatecli on `PATH` and `GITHUB_TOKEN` set:
+
+```bash
+python3 scripts/upstream.py report                    # prints the dashboard
+python3 scripts/upstream.py apply --apps roundcube    # writes what is due into the working tree
+```
 
 ## Two catalogs, one site
 
