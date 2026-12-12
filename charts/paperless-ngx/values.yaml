@@ -16,8 +16,12 @@ image:
   # root there is nothing for s6 to drop. The one thing that mode cannot do is
   # install extra OCR languages at start (PAPERLESS_OCR_LANGUAGES); the image
   # ships eng, deu, fra, ita and spa, which is what ocr.language may name.
+  #
+  # No tag here: the profile names the one images/paperless-ngx/versions.env
+  # states (IMAGE_TAG, or a develop build's develop-<sha7>), and
+  # scripts/validate-image-tags.py holds the two together.
   repository: ghcr.io/gentian-org/paperless-ngx
-  tag: "3.3.3-gentian1"
+  tag: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []

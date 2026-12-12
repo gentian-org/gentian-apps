@@ -1,8 +1,11 @@
 # Default values for gentian-sidecar-git-modules
 
 image:
+  # No tag here: CI writes the one
+  # images/gentian-sidecar-git-modules/versions.env states (IMAGE_TAG, or a
+  # develop build's develop-<sha7>) into the chart it packages.
   repository: ghcr.io/gentian-org/gentian-sidecar-git-modules
-  tag: latest
+  tag: ""
   pullPolicy: Always
 
 git:

@@ -5,12 +5,12 @@ replicaCount: 1
 
 image:
   # Built by this repository (images/super-productivity, pinned in its
-  # versions.env): upstream's web build, taken from upstream's image by
-  # digest and unchanged, served by images/app-host. A develop build of this
-  # chart names the same commit's develop-<sha7> image instead (pin-image-tag
-  # in CI).
+  # versions.env): upstream's web build, taken from upstream's image by digest
+  # and unchanged, served by images/app-host. No tag here: CI writes the one
+  # images/super-productivity/versions.env states (IMAGE_TAG, or a develop
+  # build's develop-<sha7>) into the chart it packages.
   repository: ghcr.io/gentian-org/super-productivity
-  tag: "20.1.0"
+  tag: ""
   pullPolicy: IfNotPresent
 
 port: 8080

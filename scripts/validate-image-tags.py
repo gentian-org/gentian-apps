@@ -25,6 +25,11 @@ Where a profile names images:
 
 What is checked:
 
+  one place for a version     every image CI builds is built from an
+      images/<dir>/versions.env with IMAGE_TAG, every versions.env is built
+      from, and a chart packaged beside its image (pin-image-tag) names no tag
+      and no appVersion of its own: CI writes both from the versions.env.
+
   ghcr.io/gentian-org/<name>   CI must build <name> (a ref in
       .github/workflows/apps-ci.yaml). If images/<name>/versions.env pins an
       IMAGE_TAG, the tag must be it -- or, on develop, a develop-<sha7> build
@@ -77,10 +82,104 @@ def built_tags() -> dict[str, str]:
     return tags
 
 
+MATRIX = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
+
+
+def image_builds() -> list[tuple[str, str, str]]:
+    """(job, image name, versions file or "") for every image CI builds.
+
+    A step of the image action names the image and its versions.env; a
+    `${{ matrix.<key> }}` in either is expanded over the job's matrix. A step
+    that gives refs by hand instead is listed with no versions file.
+    """
+    workflow = yaml.safe_load(WORKFLOW.read_text()) or {}
+    builds: list[tuple[str, str, str]] = []
+    for job_name, job in (workflow.get("jobs") or {}).items():
+        matrix = ((job.get("strategy") or {}).get("matrix") or {}) if isinstance(job, dict) else {}
+        for step in job.get("steps") or [] if isinstance(job, dict) else []:
+            if step.get("uses") != "./.github/actions/image":
+                continue
+            given = step.get("with") or {}
+            name, versions = str(given.get("name") or ""), str(given.get("versions") or "")
+            if not versions:
+                for ref in str(given.get("refs") or "").split():
+                    m = re.search(r"\$\{\{\s*env\.IMAGE_ORG\s*\}\}/([a-z0-9][a-z0-9._/-]*):", ref)
+                    if m:
+                        builds.append((job_name, m.group(1), ""))
+                continue
+            keys = set(MATRIX.findall(name + versions))
+            values = [dict(zip(keys, combo)) for combo in _product([matrix.get(k) or [] for k in keys])]
+            for v in values:
+                expand = lambda text: MATRIX.sub(lambda m: str(v[m.group(1)]), text)  # noqa: E731
+                builds.append((job_name, expand(name), expand(versions)))
+    return builds
+
+
+def _product(lists: list[list]) -> list[tuple]:
+    out: list[tuple] = [()]
+    for values in lists:
+        out = [prefix + (value,) for prefix in out for value in values]
+    return out
+
+
 def images_ci_builds() -> set[str]:
     """Every <name> CI pushes as ${REGISTRY}/${IMAGE_ORG}/<name>:<tag>."""
-    text = WORKFLOW.read_text()
-    return set(re.findall(r"\$\{\{\s*env\.IMAGE_ORG\s*\}\}/([a-z0-9][a-z0-9._/-]*):", text))
+    return {name for _, name, _ in image_builds()}
+
+
+def one_place_errors() -> list[str]:
+    """Where an image's version could be written twice (gentian-apps#448).
+
+    Every image CI builds is built from an images/<dir>/versions.env that
+    sets IMAGE_TAG, and every versions.env is built from. A chart packaged
+    beside the image takes its tag and appVersion from it, so its values.yaml
+    names no tag and its Chart.yaml no appVersion.
+    """
+    errors: list[str] = []
+    used: set[str] = set()
+    for job, name, versions in image_builds():
+        if not versions:
+            errors.append(
+                f"{WORKFLOW.relative_to(REPO)}: job {job} builds {OWN}{name} with refs given by hand; "
+                f"give the image action `name` and `versions` (an images/<dir>/versions.env with IMAGE_TAG)"
+            )
+            continue
+        path = REPO / versions
+        used.add(versions)
+        if not path.is_file():
+            errors.append(f"{WORKFLOW.relative_to(REPO)}: job {job} builds {name} from {versions}, which does not exist")
+        elif not re.search(r"^IMAGE_TAG=\S", path.read_text(), re.M):
+            errors.append(f"{versions} sets no IMAGE_TAG, the tag {name} is published under")
+    for env in sorted(REPO.glob("images/*/versions.env")):
+        rel = str(env.relative_to(REPO))
+        if rel not in used:
+            errors.append(f"{rel}: no job of {WORKFLOW.relative_to(REPO)} builds an image from it")
+
+    workflow = yaml.safe_load(WORKFLOW.read_text()) or {}
+    for job_name, job in (workflow.get("jobs") or {}).items():
+        matrix = ((job.get("strategy") or {}).get("matrix") or {}) if isinstance(job, dict) else {}
+        for step in job.get("steps") or [] if isinstance(job, dict) else []:
+            given = step.get("with") or {}
+            if step.get("uses") != "./.github/actions/chart" or not given.get("pin-image-tag"):
+                continue
+            keys = set(MATRIX.findall(str(given.get("dir") or "")))
+            for combo in _product([matrix.get(k) or [] for k in keys]):
+                v = dict(zip(keys, combo))
+                chart = REPO / MATRIX.sub(lambda m: str(v[m.group(1)]), str(given["dir"]))
+                values = (chart / "values.yaml").read_text() if (chart / "values.yaml").exists() else ""
+                for line in re.findall(r"^\s*tag:\s*(\S.*)$", values, re.M):
+                    if line.split("#")[0].strip() not in ('""', "''"):
+                        errors.append(
+                            f"{chart.relative_to(REPO)}/values.yaml names tag {line.strip()}; CI writes the "
+                            f"image's tag from its versions.env, so the chart names none (tag: \"\")"
+                        )
+                meta = yaml.safe_load((chart / "Chart.yaml").read_text()) or {}
+                if "appVersion" in meta:
+                    errors.append(
+                        f"{chart.relative_to(REPO)}/Chart.yaml states appVersion {meta['appVersion']!r}; CI sets it "
+                        f"from the image's versions.env when it packages the chart"
+                    )
+    return errors
 
 
 def local_chart_values(name: str) -> dict | None:
@@ -189,7 +288,7 @@ def main() -> int:
     args = ap.parse_args()
     tags = built_tags()
     built = images_ci_builds()
-    errors: list[str] = []
+    errors: list[str] = one_place_errors()
     warnings: list[str] = []
     checked = 0
     seen: dict[str, object] = {}

@@ -15,16 +15,27 @@ inputs:
   pin-image-tag:
     description: >
       Rewrite every `tag: ...` in the chart's values.yaml to this value
-      before packaging, so the published chart names an immutable image
-      instead of one that moves. A chart on a moving tag never rolls a
-      Deployment by itself, and a node with the tag cached goes on serving an
-      older build after a newer one is published — which is how a cluster ran
-      last week's console for an afternoon.
+      before linting and packaging: the tag of the image built beside the
+      chart, which its images/<name>/versions.env states (IMAGE_TAG, or the
+      develop-<sha7> of a develop build). The chart's values.yaml carries no
+      version of its own, so the version is written in one place. It also
+      means the published chart names an immutable image instead of one that
+      moves: a chart on a moving tag never rolls a Deployment by itself, and
+      a node with the tag cached goes on serving an older build after a newer
+      one is published — which is how a cluster ran last week's console for
+      an afternoon.
 
       ONLY for a chart whose every image this repository builds. It rewrites
       all of them, so a chart that also names an upstream image would have
       that pinned to our tag, which is worse than the problem. Pass a tag
-      that never moves (github.sha, develop-<sha7>), not a branch name.
+      that never moves (IMAGE_TAG, develop-<sha7>), not a branch name.
+    required: false
+    default: ""
+  app-version:
+    description: >
+      The chart's appVersion when it is published under its own version (not
+      `branch-versions`): IMAGE_TAG of the image built beside it. A chart
+      whose image is built here states no appVersion in its Chart.yaml.
     required: false
     default: ""
   branch-versions:
@@ -50,24 +61,10 @@ runs:
     - name: Helm
       uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
 
-    - name: Lint
-      if: inputs.lint == 'true'
-      shell: bash
-      run: helm lint "${CHART_DIR}"
-      env:
-        CHART_DIR: ${{ inputs.dir }}
-
-    - name: Registry login
-      if: inputs.publish == 'true'
-      shell: bash
-      run: echo "${TOKEN}" | helm registry login "${{ env.REGISTRY }}" --username "${{ github.actor }}" --password-stdin
-      env:
-        TOKEN: ${{ github.token }}
-
-    # Before packaging and before linting reports success on it: a chart that
-    # is published naming a tag that moves is the bug this prevents, and doing
-    # it on every build — not only on the ones that push — means a pull
-    # request proves the rewrite still matches the values file.
+    # Before linting and packaging: the values file names no tag until this
+    # writes one, and doing it on every build — not only on the ones that
+    # push — means a pull request proves the rewrite still matches the
+    # values file.
     - name: Name this build's images in the chart
       if: inputs.pin-image-tag != ''
       shell: bash
@@ -87,9 +84,25 @@ runs:
         fi
         echo "pinned ${after} image tag(s) to ${tag}"
 
+    - name: Lint
+      if: inputs.lint == 'true'
+      shell: bash
+      run: helm lint "${CHART_DIR}"
+      env:
+        CHART_DIR: ${{ inputs.dir }}
+
+    - name: Registry login
+      if: inputs.publish == 'true'
+      shell: bash
+      run: echo "${TOKEN}" | helm registry login "${{ env.REGISTRY }}" --username "${{ github.actor }}" --password-stdin
+      env:
+        TOKEN: ${{ github.token }}
+
     - name: Package and publish
       if: inputs.publish == 'true'
       shell: bash
+      env:
+        APP_VERSION: ${{ inputs.app-version }}
       run: |
         chart_field() { helm show chart "${{ inputs.dir }}" | sed -n "s/^${1}:[[:space:]]*//p" | tr -d "\"'" | head -n 1; }
         CHART_NAME="$(chart_field name)"
@@ -105,6 +118,9 @@ runs:
           helm package "${{ inputs.dir }}" --version "${IMMUTABLE}" --app-version "${IMMUTABLE}" -d /tmp
           helm package "${{ inputs.dir }}" --version "${MOVING}" --app-version "${IMMUTABLE}" -d /tmp
           CHART_VERSIONS="${IMMUTABLE} ${MOVING}"
+        elif [ -n "${APP_VERSION}" ]; then
+          helm package "${{ inputs.dir }}" --app-version "${APP_VERSION}" -d /tmp
+          CHART_VERSIONS="${CHART_VERSION}"
         else
           helm package "${{ inputs.dir }}" -d /tmp
           CHART_VERSIONS="${CHART_VERSION}"

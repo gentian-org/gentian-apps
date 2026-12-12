@@ -202,25 +202,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read nextcloud bundle versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/nextcloud/versions.env
-          # Parse version and gentian suffix
-          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "nextcloud_version=${NEXTCLOUD_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "user_oidc_version=${USER_OIDC_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "richdocuments_version=${RICHDOCUMENTS_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "forms_version=${FORMS_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "mail_version=${MAIL_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "calendar_version=${CALENDAR_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "contacts_version=${CONTACTS_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tasks_version=${TASKS_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "deck_version=${DECK_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "collectives_version=${COLLECTIVES_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "spreed_version=${SPREED_VERSION}" >> "$GITHUB_OUTPUT"
-
       - name: Build and push Nextcloud bundle image
         uses: ./.github/actions/image
         with:
@@ -229,21 +210,8 @@ jobs:
           emulate: arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            NEXTCLOUD_VERSION=${{ steps.versions.outputs.nextcloud_version }}
-            USER_OIDC_VERSION=${{ steps.versions.outputs.user_oidc_version }}
-            RICHDOCUMENTS_VERSION=${{ steps.versions.outputs.richdocuments_version }}
-            FORMS_VERSION=${{ steps.versions.outputs.forms_version }}
-            MAIL_VERSION=${{ steps.versions.outputs.mail_version }}
-            CALENDAR_VERSION=${{ steps.versions.outputs.calendar_version }}
-            CONTACTS_VERSION=${{ steps.versions.outputs.contacts_version }}
-            TASKS_VERSION=${{ steps.versions.outputs.tasks_version }}
-            DECK_VERSION=${{ steps.versions.outputs.deck_version }}
-            COLLECTIVES_VERSION=${{ steps.versions.outputs.collectives_version }}
-            SPREED_VERSION=${{ steps.versions.outputs.spreed_version }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/nextcloud:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/nextcloud:${{ github.sha }}
+          name: nextcloud
+          versions: images/nextcloud/versions.env
 
   # Paperless-ngx: upstream's image with gentian_paperless, Gentian's sign-in
   # rules (images/paperless-ngx). Its tests run in the image's test stage,
@@ -259,21 +227,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read Paperless-ngx versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/paperless-ngx/versions.env
-          {
-            echo "image_tag=${IMAGE_TAG}"
-            echo "paperless_version=${PAPERLESS_VERSION}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Test
-        run: >-
-          docker build --target test
-          --build-arg PAPERLESS_VERSION=${{ steps.versions.outputs.paperless_version }}
-          images/paperless-ngx
+        run: |
+          args=()
+          while IFS= read -r pair; do
+            args+=(--build-arg "${pair}")
+          done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' images/paperless-ngx/versions.env)
+          docker build --target test "${args[@]}" images/paperless-ngx
 
       - name: Build and push image
         uses: ./.github/actions/image
@@ -282,11 +242,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            PAPERLESS_VERSION=${{ steps.versions.outputs.paperless_version }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/paperless-ngx:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/paperless-ngx:${{ github.sha }}
+          name: paperless-ngx
+          versions: images/paperless-ngx/versions.env
 
   build-xwiki:
     needs: [release-gate, scope]
@@ -299,16 +256,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read xwiki bundle versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/xwiki/versions.env
-          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "xwiki_version=${XWIKI_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "flavor_xip_sha256=${FLAVOR_XIP_SHA256}" >> "$GITHUB_OUTPUT"
-          echo "oidc_version=${OIDC_VERSION}" >> "$GITHUB_OUTPUT"
-
       - name: Build and push XWiki bundle image
         uses: ./.github/actions/image
         with:
@@ -317,13 +264,8 @@ jobs:
           emulate: arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            XWIKI_VERSION=${{ steps.versions.outputs.xwiki_version }}
-            FLAVOR_XIP_SHA256=${{ steps.versions.outputs.flavor_xip_sha256 }}
-            OIDC_VERSION=${{ steps.versions.outputs.oidc_version }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/xwiki:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/xwiki:${{ github.sha }}
+          name: xwiki
+          versions: images/xwiki/versions.env
 
   # Open WebUI: upstream's slim image with its frontend rebuilt from the same
   # release plus images/open-webui/patches (an L5 patch, gentian-apps#306).
@@ -338,17 +280,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read Open WebUI versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/open-webui/versions.env
-          {
-            echo "image_tag=${IMAGE_TAG}"
-            echo "open_webui_version=${OPEN_WEBUI_VERSION}"
-            echo "open_webui_commit=${OPEN_WEBUI_COMMIT}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Build and push Open WebUI image
         uses: ./.github/actions/image
         with:
@@ -357,12 +288,8 @@ jobs:
           emulate: arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            OPEN_WEBUI_VERSION=${{ steps.versions.outputs.open_webui_version }}
-            OPEN_WEBUI_COMMIT=${{ steps.versions.outputs.open_webui_commit }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/open-webui:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/open-webui:${{ github.sha }}
+          name: open-webui
+          versions: images/open-webui/versions.env
 
   # Uno Calculator: upstream publishes no image, so this builds its
   # WebAssembly output from the commit images/uno-calculator/versions.env
@@ -378,30 +305,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read Uno Calculator versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/uno-calculator/versions.env
-          {
-            echo "image_tag=${IMAGE_TAG}"
-            echo "calculator_commit=${CALCULATOR_COMMIT}"
-            echo "emsdk_version=${EMSDK_VERSION}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Build and push Uno Calculator image
+        id: image
         uses: ./.github/actions/image
         with:
           dir: images/uno-calculator
           platforms: linux/amd64,linux/arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            CALCULATOR_COMMIT=${{ steps.versions.outputs.calculator_commit }}
-            EMSDK_VERSION=${{ steps.versions.outputs.emsdk_version }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/uno-calculator:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/uno-calculator:${{ github.sha }}
+          name: uno-calculator
+          versions: images/uno-calculator/versions.env
 
       - name: Package and push chart
         uses: ./.github/actions/chart
@@ -410,7 +323,8 @@ jobs:
           lint: "true"
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
-          pin-image-tag: ${{ needs.release-gate.outputs.develop_tag }}
+          pin-image-tag: ${{ steps.image.outputs.tag }}
+          app-version: ${{ steps.image.outputs.image-tag }}
 
   # The Crafting Apps that open and save in the tenant's file home: upstream
   # publishes no image, so each is built from images/crafting-apps with the
@@ -431,22 +345,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read the app's versions
-        id: versions
-        env:
-          APP: ${{ matrix.app }}
-        run: |
-          # shellcheck disable=SC1090
-          source "images/${APP}/versions.env"
-          {
-            echo "image_tag=${IMAGE_TAG}"
-            echo "version=${CRAFT_VERSION}"
-            echo "web_sha256=${CRAFT_WEB_SHA256}"
-            echo "title=${CRAFT_TITLE}"
-            echo "extensions=${CRAFT_EXTENSIONS}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Build and push the image
+        id: image
         uses: ./.github/actions/image
         with:
           dir: images/crafting-apps
@@ -457,13 +357,8 @@ jobs:
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
           args: |
             CRAFT_APP=${{ matrix.app }}
-            CRAFT_VERSION=${{ steps.versions.outputs.version }}
-            CRAFT_WEB_SHA256=${{ steps.versions.outputs.web_sha256 }}
-            CRAFT_TITLE=${{ steps.versions.outputs.title }}
-            CRAFT_EXTENSIONS=${{ steps.versions.outputs.extensions }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/${{ matrix.app }}:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/${{ matrix.app }}:${{ github.sha }}
+          name: ${{ matrix.app }}
+          versions: images/${{ matrix.app }}/versions.env
 
       - name: Package and push chart
         uses: ./.github/actions/chart
@@ -472,7 +367,8 @@ jobs:
           lint: "true"
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
-          pin-image-tag: ${{ needs.release-gate.outputs.develop_tag }}
+          pin-image-tag: ${{ steps.image.outputs.tag }}
+          app-version: ${{ steps.image.outputs.image-tag }}
 
   # VectorCraft: upstream publishes no image, so this serves the web build of the
   # release images/vectorcraft/versions.env pins, and packages the chart naming
@@ -488,30 +384,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read VectorCraft versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/vectorcraft/versions.env
-          {
-            echo "image_tag=${IMAGE_TAG}"
-            echo "version=${VECTORCRAFT_VERSION}"
-            echo "web_sha256=${VECTORCRAFT_WEB_SHA256}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Build and push VectorCraft image
+        id: image
         uses: ./.github/actions/image
         with:
           dir: images/vectorcraft
           platforms: linux/amd64,linux/arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            VECTORCRAFT_VERSION=${{ steps.versions.outputs.version }}
-            VECTORCRAFT_WEB_SHA256=${{ steps.versions.outputs.web_sha256 }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/vectorcraft:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/vectorcraft:${{ github.sha }}
+          name: vectorcraft
+          versions: images/vectorcraft/versions.env
 
       - name: Package and push chart
         uses: ./.github/actions/chart
@@ -520,7 +402,8 @@ jobs:
           lint: "true"
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
-          pin-image-tag: ${{ needs.release-gate.outputs.develop_tag }}
+          pin-image-tag: ${{ steps.image.outputs.tag }}
+          app-version: ${{ steps.image.outputs.image-tag }}
 
   # Super Productivity: upstream's web build, taken from upstream's image by
   # digest, served by images/app-host with a WebDAV relay to the tenant's
@@ -537,17 +420,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read Super Productivity versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/super-productivity/versions.env
-          {
-            echo "image_tag=${IMAGE_TAG}"
-            echo "sp_image=${SP_IMAGE}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Build and push Super Productivity image
+        id: image
         uses: ./.github/actions/image
         with:
           dir: images/super-productivity
@@ -556,11 +430,8 @@ jobs:
             app-host=images/app-host
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            SP_IMAGE=${{ steps.versions.outputs.sp_image }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/super-productivity:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/super-productivity:${{ github.sha }}
+          name: super-productivity
+          versions: images/super-productivity/versions.env
 
       - name: Package and push chart
         uses: ./.github/actions/chart
@@ -569,7 +440,8 @@ jobs:
           lint: "true"
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
-          pin-image-tag: ${{ needs.release-gate.outputs.develop_tag }}
+          pin-image-tag: ${{ steps.image.outputs.tag }}
+          app-version: ${{ steps.image.outputs.image-tag }}
 
   # MailCraft: upstream publishes no image, so this serves the web build of the
   # release images/mailcraft/versions.env pins, with images/app-host in jmap
@@ -585,18 +457,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read MailCraft versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/mailcraft/versions.env
-          {
-            echo "image_tag=${IMAGE_TAG}"
-            echo "version=${MAILCRAFT_VERSION}"
-            echo "web_sha256=${MAILCRAFT_WEB_SHA256}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Build and push MailCraft image
+        id: image
         uses: ./.github/actions/image
         with:
           dir: images/mailcraft
@@ -605,12 +467,8 @@ jobs:
             app-host=images/app-host
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            MAILCRAFT_VERSION=${{ steps.versions.outputs.version }}
-            MAILCRAFT_WEB_SHA256=${{ steps.versions.outputs.web_sha256 }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/mailcraft:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/mailcraft:${{ github.sha }}
+          name: mailcraft
+          versions: images/mailcraft/versions.env
 
       - name: Package and push chart
         uses: ./.github/actions/chart
@@ -619,7 +477,8 @@ jobs:
           lint: "true"
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
-          pin-image-tag: ${{ needs.release-gate.outputs.develop_tag }}
+          pin-image-tag: ${{ steps.image.outputs.tag }}
+          app-version: ${{ steps.image.outputs.image-tag }}
 
   # The catalog source, served over https for directors to fetch from.
   #
@@ -951,22 +810,6 @@ jobs:
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
 
-  build-git-modules-sidecar-chart:
-    needs: [release-gate, scope]
-    if: needs.scope.outputs.relevant == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Package and push chart
-        uses: ./.github/actions/chart
-        with:
-          dir: charts/gentian-sidecar-git-modules
-          publish: ${{ needs.release-gate.outputs.publish }}
-          branch-versions: ${{ needs.release-gate.outputs.develop }}
-          pin-image-tag: ${{ needs.release-gate.outputs.develop_tag }}
 
   build-mathesar-chart:
     needs: [release-gate, scope]
@@ -1081,32 +924,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Read Roundcube versions
-        id: versions
-        run: |
-          # shellcheck disable=SC1091
-          source images/roundcube/versions.env
-          {
-            echo "image_tag=${IMAGE_TAG}"
-            echo "roundcube_image=${ROUNDCUBE_IMAGE}"
-            echo "carddav_version=${CARDDAV_VERSION}"
-            echo "carddav_sha256=${CARDDAV_SHA256}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Build and push Roundcube image
+        id: image
         uses: ./.github/actions/image
         with:
           dir: images/roundcube
           platforms: linux/amd64,linux/arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          args: |
-            ROUNDCUBE_IMAGE=${{ steps.versions.outputs.roundcube_image }}
-            CARDDAV_VERSION=${{ steps.versions.outputs.carddav_version }}
-            CARDDAV_SHA256=${{ steps.versions.outputs.carddav_sha256 }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/roundcube:${{ steps.versions.outputs.image_tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/roundcube:${{ github.sha }}
+          name: roundcube
+          versions: images/roundcube/versions.env
 
       - name: Package and push chart
         uses: ./.github/actions/chart
@@ -1115,7 +942,8 @@ jobs:
           lint: "true"
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
-          pin-image-tag: ${{ needs.release-gate.outputs.develop_tag }}
+          pin-image-tag: ${{ steps.image.outputs.tag }}
+          app-version: ${{ steps.image.outputs.image-tag }}
 
   build-git-modules-sidecar-image:
     needs: [release-gate, scope]
@@ -1128,6 +956,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Build and push image
+        id: image
         uses: ./.github/actions/image
         with:
           dir: images/gentian-sidecar-git-modules
@@ -1135,9 +964,17 @@ jobs:
           emulate: arm64
           publish: ${{ needs.release-gate.outputs.publish }}
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/gentian-sidecar-git-modules:latest
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/gentian-sidecar-git-modules:${{ github.sha }}
+          name: gentian-sidecar-git-modules
+          versions: images/gentian-sidecar-git-modules/versions.env
+
+      - name: Package and push chart
+        uses: ./.github/actions/chart
+        with:
+          dir: charts/gentian-sidecar-git-modules
+          publish: ${{ needs.release-gate.outputs.publish }}
+          branch-versions: ${{ needs.release-gate.outputs.develop }}
+          pin-image-tag: ${{ steps.image.outputs.tag }}
+          app-version: ${{ steps.image.outputs.image-tag }}
 
   # The platform's sign-in sidecar. Its tests are what say that it refuses
   # an answer it should refuse, so the image is not built from a tree in
@@ -1232,9 +1069,6 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Read the sidecar's version
-        id: version
-        run: echo "version=$(node -p "require('./images/gentian-sidecar-sso-saml/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Build and push image
         uses: ./.github/actions/image
         with:
@@ -1245,9 +1079,8 @@ jobs:
           develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
           # No "latest": the platform names the build it runs, and a name that
           # moves is not one it could name.
-          refs: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/sidecar-sso-saml:${{ steps.version.outputs.version }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_ORG }}/sidecar-sso-saml:${{ github.sha }}
+          name: sidecar-sso-saml
+          versions: images/gentian-sidecar-sso-saml/versions.env
 
   # The one status the branch rules require. It passes when every job above
   # succeeded or was skipped because this run gave it nothing to do, and fails
@@ -1255,7 +1088,7 @@ jobs:
   # run: a decision that was skipped is not a decision.
   gate:
     runs-on: ubuntu-latest
-    needs: [release-gate, scope, e2e-scope, audit-python, build-nextcloud, build-xwiki, assemble-catalogue-site, publish-catalogue, validate-profiles, build-odoo-chart, build-git-modules-sidecar-chart, build-mathesar-chart, build-docmost-chart, build-flowable-chart, build-erpnext-chart, build-paperless-ngx-chart, build-vikunja-chart, build-roundcube, build-super-productivity, build-mailcraft, build-paperless-ngx, build-uno-calculator, build-crafting-apps, build-vectorcraft, build-git-modules-sidecar-image, test-sso-saml-sidecar, e2e-sso-saml-sidecar, e2e-oidc-sign-out, e2e-restore-rewrites, build-sso-saml-sidecar-image]
+    needs: [release-gate, scope, e2e-scope, audit-python, build-nextcloud, build-xwiki, assemble-catalogue-site, publish-catalogue, validate-profiles, build-odoo-chart, build-mathesar-chart, build-docmost-chart, build-flowable-chart, build-erpnext-chart, build-paperless-ngx-chart, build-vikunja-chart, build-roundcube, build-super-productivity, build-mailcraft, build-paperless-ngx, build-uno-calculator, build-crafting-apps, build-vectorcraft, build-git-modules-sidecar-image, test-sso-saml-sidecar, e2e-sso-saml-sidecar, e2e-oidc-sign-out, e2e-restore-rewrites, build-sso-saml-sidecar-image]
     if: always()
     steps:
       - env:

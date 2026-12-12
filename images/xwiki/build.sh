@@ -9,10 +9,14 @@ source "${ROOT}/versions.env"
 REGISTRY="${REGISTRY:-ghcr.io}"
 IMAGE="${REGISTRY}/gentian-org/xwiki:${IMAGE_TAG}"
 
+# Every key of versions.env, as a build argument: what CI's image action does.
+BUILD_ARGS=()
+while IFS= read -r pair; do
+  BUILD_ARGS+=(--build-arg "${pair}")
+done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "${ROOT}/versions.env")
+
 docker build \
-  --build-arg "XWIKI_VERSION=${XWIKI_VERSION}" \
-  --build-arg "FLAVOR_XIP_SHA256=${FLAVOR_XIP_SHA256}" \
-  --build-arg "OIDC_VERSION=${OIDC_VERSION}" \
+  "${BUILD_ARGS[@]}" \
   -t "${IMAGE}" \
   "${ROOT}"
 

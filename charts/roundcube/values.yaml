@@ -5,11 +5,12 @@ image:
   # Built by this repository (images/roundcube, pinned in its versions.env):
   # the official roundcube/roundcubemail image in its variant that runs as
   # www-data (uid 33) and listens on 8000, unmodified, plus the two plugins
-  # that show the contacts home's address books. A develop build of this
-  # chart names the same commit's develop-<sha7> image instead (pin-image-tag
-  # in CI). Upstream publishes no chart.
+  # that show the contacts home's address books. Upstream publishes no chart.
+  # No tag here: CI writes the one images/roundcube/versions.env states
+  # (IMAGE_TAG, or a develop build's develop-<sha7>) into the chart it
+  # packages.
   repository: ghcr.io/gentian-org/roundcube
-  tag: "1.7.7-1"
+  tag: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
