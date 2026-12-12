@@ -6,10 +6,11 @@ replicaCount: 1
 image:
   # Built by this repository from upstream's released web build
   # (images/mailcraft, pinned in images/mailcraft/versions.env): upstream
-  # publishes no image. A develop build of this chart names the same commit's
-  # develop-<sha7> image instead (pin-image-tag in CI).
+  # publishes no image. No tag here: CI writes the one
+  # images/mailcraft/versions.env states (IMAGE_TAG, or a develop build's
+  # develop-<sha7>) into the chart it packages.
   repository: ghcr.io/gentian-org/mailcraft
-  tag: "0.15.0"
+  tag: ""
   pullPolicy: IfNotPresent
 
 port: 8080

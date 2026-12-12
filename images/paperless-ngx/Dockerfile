@@ -10,9 +10,11 @@
 # - The technical account the profile's Jobs use answers on the API alone, with
 #   HTTP basic credentials.
 #
-# Build args must match versions.env.
+# Every key of versions.env is passed as a build argument (CI's image action,
+# or build.sh locally), and no ARG here has a default: a version is written
+# in versions.env and nowhere else.
 
-ARG PAPERLESS_VERSION=3.3.3
+ARG PAPERLESS_VERSION
 
 FROM ghcr.io/paperless-ngx/paperless-ngx:${PAPERLESS_VERSION} AS app
 

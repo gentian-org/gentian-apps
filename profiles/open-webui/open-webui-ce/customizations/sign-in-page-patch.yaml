@@ -73,8 +73,8 @@ spec:
     leaves its sign-in page only for a signed-in user (gentian-apps#309); the
     profile then names upstream's image again and images/open-webui, its CI
     job and this record are removed. Until then, on every Open WebUI upgrade:
-    bump images/open-webui/versions.env and both FROM lines together; the
-    build fails if the patch series no longer applies to the new tag.
+    bump images/open-webui/versions.env, which also names the runtime image;
+    the build fails if the patch series no longer applies to the new tag.
   upgradeRisk: medium
   testedAgainst: ["0.10.2"]
 

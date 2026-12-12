@@ -4,12 +4,13 @@ fullnameOverride: wordcraft-ce
 replicaCount: 1
 
 image:
-  # Built by this repository from upstream's released web build (images/crafting-apps,
-  # pinned in images/wordcraft/versions.env):
-  # upstream publishes no image. A develop build of this chart names the
-  # same commit's develop-<sha7> image instead (pin-image-tag in CI).
+  # Built by this repository from upstream's released web build
+  # (images/crafting-apps, pinned in images/wordcraft/versions.env): upstream
+  # publishes no image. No tag here: CI writes the one
+  # images/wordcraft/versions.env states (IMAGE_TAG, or a develop build's
+  # develop-<sha7>) into the chart it packages.
   repository: ghcr.io/gentian-org/wordcraft
-  tag: "0.18.1"
+  tag: ""
   pullPolicy: IfNotPresent
 
 port: 8080

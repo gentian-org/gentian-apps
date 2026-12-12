@@ -15,16 +15,13 @@ catalog build, chart lint and packaging, image builds. What differs is what is p
 
 | | `main` | `develop` | any other branch, any pull request |
 |---|---|---|---|
-| Image | under the names the build states — its version, `latest`, the commit sha | `develop-<sha7>` only | built, not pushed |
+| Image | `IMAGE_TAG` from its `images/<dir>/versions.env`, and the commit sha | `develop-<sha7>` only | built, not pushed |
 | Chart | the version in `Chart.yaml` | `<version>-develop.<sha7>`, immutable, and `<version>-develop`, moving, its `appVersion` naming the immutable one | packaged or linted, not pushed |
 | Catalog | `https://gentian-org.github.io/gentian-apps/` | `https://gentian-org.github.io/gentian-apps/develop/` | built and checked, not published |
 
 `<sha7>` is the first seven characters of the commit. A develop name can never be a release's
 name, so a build of `develop` cannot overwrite anything a released catalog pins. The naming is
 [gentian-ui](https://github.com/gentian-org/gentian-ui)'s.
-
-A chart from `develop` whose only image is built here (the git-modules sidecar) names
-that commit's `develop-<sha7>` image instead of the tag in its `values.yaml`.
 
 The sign-in sidecar (`images/gentian-sidecar-sso-saml`) has no chart: the platform runs it, and
 names the build it runs. gentian-os is pointed at a new build of it the same way a profile is
@@ -51,6 +48,24 @@ is the next-dev model (gentian-os `docs/guides/deployment.md` §5.5): on `develo
 changes; the release from `main` sets the bare number. CI holds both:
 `scripts/validate-profile-versions.py` compares the bundles with the base branch, and on `main`
 refuses `-dev` versions and `-develop.<sha7>` charts alike.
+
+## Where a version is written
+
+Once, in the image's `images/<dir>/versions.env`:
+- Every key there is passed to the build as a build argument, and the Dockerfile gives its
+  `ARG`s no default.
+- `IMAGE_TAG` is the tag a release publishes.
+- A chart packaged beside its image (the Crafting Apps, MailCraft, VectorCraft, Super
+  Productivity, Roundcube, Uno Calculator, the git-modules sidecar) names no tag in
+  `values.yaml` and no `appVersion` in `Chart.yaml`. CI writes both when it packages the
+  chart: `IMAGE_TAG` in a release, and on `develop` that commit's `develop-<sha7>`.
+- A profile that names an image built here names it by tag, and
+  `scripts/validate-image-tags.py` holds that tag to `IMAGE_TAG` (see above). The same script
+  refuses an image built without a `versions.env`, and a chart that states its own tag or
+  `appVersion`.
+
+So an upstream update changes the `versions.env` and, where a profile names the image, that
+profile's tag.
 
 ## Two catalogs, one site
 

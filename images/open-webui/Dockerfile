@@ -7,11 +7,15 @@
 # page froze (gentian-apps#306). The patch belongs upstream; this image carries
 # it until a release does.
 #
-# Build args must match versions.env. The runtime FROM below names the same
-# release; both digests are pinned.
+# Every key of versions.env is passed as a build argument (CI's image action,
+# or build.sh locally), and no ARG here has a default: a version is written
+# in versions.env and nowhere else.
+# OPEN_WEBUI_IMAGE, the runtime stage, is the same release's slim image by
+# digest.
 
-ARG OPEN_WEBUI_VERSION=0.10.2
-ARG OPEN_WEBUI_COMMIT=ecd48e2f718220a6400ecf49eafd4867a38feb10
+ARG OPEN_WEBUI_VERSION
+ARG OPEN_WEBUI_COMMIT
+ARG OPEN_WEBUI_IMAGE
 
 # Stage 1: the frontend, built the way upstream's Dockerfile builds it.
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine3.20@sha256:8fe019e0d57dbdce5f5c27c0b63d2775cf34b00e3755a7dea969802d7e0c2b25 AS build
@@ -36,6 +40,6 @@ ENV APP_BUILD_HASH=${OPEN_WEBUI_COMMIT}
 RUN npm run build
 
 # Stage 2: upstream's image, with the rebuilt frontend in place of its own.
-FROM ghcr.io/open-webui/open-webui:0.10.2-slim@sha256:f03f7fcdaf5e3381b3d505c0e66f2bf4e82d1918082022b85dee7da1299b6efd
+FROM ${OPEN_WEBUI_IMAGE}
 RUN rm -rf /app/build
 COPY --from=build /app/build /app/build
