@@ -18,7 +18,7 @@ ARG OIDC_VERSION=2.29.1
 # ---------------------------------------------------------------------------
 # Stage 1 — resolve the OIDC authenticator + deps as JARs.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/maven:3.10.0-eclipse-temurin-27@sha256:a83dca2f65c72ace081f55a63231adbd6d88741caa4fdc68f7d5c9e450d1070c AS oidcdeps
+FROM --platform=$BUILDPLATFORM docker.io/library/maven:3.10.0-eclipse-temurin-27@sha256:a83dca2f65c72ace081f55a63231adbd6d88741caa4fdc68f7d5c9e450d1070c AS oidcdeps
 ARG OIDC_VERSION
 WORKDIR /build
 COPY oidc-pom.xml pom.xml
