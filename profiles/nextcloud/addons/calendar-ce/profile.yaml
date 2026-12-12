@@ -18,10 +18,24 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.1"
+  version: "0.5.2"
   requires:
     # The oldest platform version line this build runs on (docs/profile-bundles.md).
     platform: ">=0.5"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum. It follows
+  # one major: a new major of an app is made for a newer Nextcloud.
+  upstream:
+    - name: nextcloud-calendar
+      source: github-releases
+      repository: nextcloud-releases/calendar
+      asset: calendar-v{version}.tar.gz
+      versionFile: images/nextcloud/versions.env
+      key: CALENDAR_VERSION
+      series: 6.x
+      checksum: sha256-of-asset
+      checksumKey: CALENDAR_SHA256
+      maintainer: brandli
   package:
     addon:
       id: calendar
