@@ -12,7 +12,7 @@ architectures:
   mailcraft-ce: [amd64, arm64]
   mathesar-ce: [amd64, arm64]
   nextcloud-base-ce: [amd64, arm64]
-  odoo-base-ce: [amd64]
+  odoo-base-ce: [amd64, arm64]
   open-webui-ce: [amd64, arm64]
   paperless-ngx-ce: [amd64, arm64]
   pdfcraft-ce: [amd64, arm64]
