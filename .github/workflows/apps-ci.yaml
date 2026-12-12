@@ -924,6 +924,12 @@ jobs:
             args+=(--released)
           fi
           python3 scripts/validate-image-tags.py "${args[@]}"
+      # The architectures each app's images have, as the catalog index states
+      # them (scripts/data/architectures.yaml): a cluster refuses an app with
+      # none for its nodes, so a wrong entry either blocks an app that runs or
+      # lets one install that never starts.
+      - name: Validate app architectures
+        run: python3 scripts/sync-architectures.py --check
       - name: Validate backup contract
         run: python3 scripts/validate-backup-spec.py
       - name: Customization debt report

@@ -356,6 +356,13 @@ def build(out: Path) -> tuple[list[dict], list[str]]:
             shutil.copyfile(preset, packages_dir / f"{name}.yaml")
 
     entries: list[dict] = []
+    # scripts/data/architectures.yaml, written by sync-architectures.py. Read
+    # from the tree being built, so a build of main stays the same bytes
+    # until main moves.
+    archs_file = REPO / "scripts" / "data" / "architectures.yaml"
+    architectures = (
+        (yaml.safe_load(archs_file.read_text()) or {}).get("architectures") or {} if archs_file.exists() else {}
+    )
     complaints: list[str] = []
     seen: dict[str, Path] = {}
     claimed: dict[tuple, str] = {}
@@ -444,6 +451,13 @@ def build(out: Path) -> tuple[list[dict], list[str]]:
         platform = ((spec.get("requires") or {}).get("platform") or "") if isinstance(spec.get("requires"), dict) else ""
         if platform:
             entry["platform"] = str(platform)
+        # The CPU architectures every image of the app has, as
+        # sync-architectures.py worked them out into the tree. A cluster
+        # refuses the app on a node of another; an app not in the file is
+        # unknown and says nothing.
+        archs = architectures.get(name)
+        if archs:
+            entry["architectures"] = list(archs)
         entries.append(entry)
 
     entries.sort(key=lambda e: e["name"])
