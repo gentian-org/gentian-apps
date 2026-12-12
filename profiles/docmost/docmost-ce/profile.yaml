@@ -61,7 +61,19 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.2"
+  version: "0.5.3"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum.
+  upstream:
+    - name: valkey
+      source: oci
+      repository: docker.io/valkey/valkey
+      versionFile: charts/docmost/values.yaml
+      key: redis.image.tag
+      series: 8.x
+      checksum: digest
+      checksumKey: redis.image.digest
+      maintainer: brandli
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half

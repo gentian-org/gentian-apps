@@ -79,8 +79,18 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.2.0"
+  version: "0.2.1"
   launch: tile
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum.
+  upstream:
+    - name: super-productivity
+      source: oci
+      repository: docker.io/johannesjo/super-productivity
+      versionFile: images/super-productivity/versions.env
+      key: SP_IMAGE
+      checksum: digest
+      maintainer: brandli
   package:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"

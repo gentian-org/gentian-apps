@@ -352,8 +352,31 @@ what `scripts/upstream.py` follows ([releasing.md](releasing.md#upstream-updates
       # hold: {reason: "0.22 drops the file API the host relies on (#600)"}
 ```
 
-`scripts/upstream.py check` runs in CI and refuses an entry it cannot follow: today that
-is a GitHub release with an asset, verified by its checksum file or the asset's own hash.
+An upstream image is followed where it is pinned, by its digest:
+
+```yaml
+    - name: roundcube
+      source: oci
+      repository: docker.io/roundcube/roundcubemail
+      versionFile: images/roundcube/versions.env
+      key: ROUNDCUBE_IMAGE                # repository:tag@sha256:…
+      checksum: digest
+      maintainer: brandli
+    - name: valkey
+      source: oci
+      repository: docker.io/valkey/valkey
+      versionFile: charts/docmost/values.yaml
+      key: redis.image.tag
+      series: 8.x                         # 9 is reported, not adopted
+      checksum: digest
+      checksumKey: redis.image.digest
+      maintainer: brandli
+```
+
+`scripts/upstream.py check` runs in CI and refuses an entry it cannot follow, or whose
+checksum is not pinned. [releasing.md](releasing.md#upstream-updates) lists the sources,
+pins and checksums it handles. What an upstream project can publish to make all of this
+work is in [upstream-release-guide.md](upstream-release-guide.md).
 
 ### 4.7 Which way in, which way out
 
