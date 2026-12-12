@@ -789,6 +789,10 @@ jobs:
       # lets one install that never starts.
       - name: Validate app architectures
         run: python3 scripts/sync-architectures.py --check
+      # Every spec.upstream entry is well formed and names a version file and
+      # keys that exist (scripts/upstream.py, docs/releasing.md).
+      - name: Validate upstream sources
+        run: python3 scripts/upstream.py check
       - name: Validate backup contract
         run: python3 scripts/validate-backup-spec.py
       - name: Customization debt report

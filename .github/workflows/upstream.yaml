@@ -1,0 +1,116 @@
+name: Upstream
+
+# Upstream releases of the catalog's apps, read from each profile's
+# spec.upstream (scripts/upstream.py, docs/releasing.md "Upstream updates").
+#
+#   every day        the dashboard issue "Upstream": what each source pins,
+#                    what upstream has released, and what is due. Nothing else.
+#   1st of the month one pull request into develop with every update that is
+#                    due: a release at least seven days old.
+#   by hand          either of the two, now, for some apps or all. A pull
+#                    request started by hand takes a release as soon as it is
+#                    out: a person chose to.
+#
+# A pull request opened with this workflow's token starts no workflow of its
+# own (GitHub's rule against loops), so this starts Apps CI on its branch: the
+# checks land on the branch's head, which is what the pull request shows and
+# its branch rules require.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+    - cron: "43 5 1 * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "report: update the dashboard issue; pull-request: open the update pull request now"
+        type: choice
+        options: [report, pull-request]
+        default: report
+      apps:
+        description: "Only these apps, by profile family, comma-separated (wordcraft,mailcraft); empty for all"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream
+  cancel-in-progress: false
+
+jobs:
+  upstream:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: develop
+
+      - name: Install updatecli
+        uses: updatecli/updatecli-action@61b386bb42dc7da99f679617a8139e0f167172df  # v3.13.0
+        with:
+          version: v0.126.0
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: The label of the issue and the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh label create upstream-update --color 0e8a16 --description "Upstream releases for the catalog (scripts/upstream.py)" --force
+
+      - name: What to do
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          mode=report
+          age=""
+          if [ "${EVENT}" = "workflow_dispatch" ]; then
+            mode="${INPUT_MODE}"
+            [ "${mode}" = "pull-request" ] && age="--any-age"
+          elif [ "${SCHEDULE}" = "43 5 1 * *" ]; then
+            mode=pull-request
+          fi
+          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
+          echo "age=${age}" >> "$GITHUB_OUTPUT"
+
+      - name: Report
+        if: steps.mode.outputs.mode == 'report'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          APPS: ${{ inputs.apps }}
+        run: python3 scripts/upstream.py report --issue --apps "${APPS}"
+
+      - name: Pull request
+        if: steps.mode.outputs.mode == 'pull-request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          APPS: ${{ inputs.apps }}
+          AGE: ${{ steps.mode.outputs.age }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 scripts/upstream.py pull-request --apps "${APPS}" ${AGE}
+
+      - name: Start Apps CI on the pull request's branch
+        if: steps.mode.outputs.mode == 'pull-request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="$(gh pr list --label upstream-update --state open --base develop --json headRefName --jq '.[0].headRefName // empty')"
+          if [ -z "${branch}" ]; then
+            echo "No open upstream pull request."
+            exit 0
+          fi
+          gh workflow run apps-ci.yaml --ref "${branch}"
+          echo "Apps CI started on ${branch}." >> "$GITHUB_STEP_SUMMARY"

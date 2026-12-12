@@ -67,6 +67,42 @@ Once, in the image's `images/<dir>/versions.env`:
 So an upstream update changes the `versions.env` and, where a profile names the image, that
 profile's tag.
 
+## Upstream updates
+
+A profile's `spec.upstream` says where each of its sources is released and where the
+version is pinned. `scripts/upstream.py` reads it and runs [updatecli](https://www.updatecli.io)
+with it, from `.github/workflows/upstream.yaml`:
+
+| When | What |
+|---|---|
+| every day | The dashboard issue **Upstream** (label `upstream-update`): per source, the version pinned, the newest release, the newest one that is due, and whether it is held. |
+| the 1st of every month | One pull request into `develop` with every update that is due. A release is due once it is seven days old. |
+| by hand | Either of the two, now. |
+
+The pull request sets, per source:
+- the version and its checksum, recomputed from the release;
+- `IMAGE_TAG`, where it is the version;
+- the patch version of the chart packaged beside the image.
+
+An update that breaks by the source's `scheme` is named in the title: a new major, and with
+`semver-0` also a new 0.x minor. A source with a `hold` is reported with its reason and never
+updated. The workflow starts Apps CI on the pull request's branch, since a pull request it opens
+starts no workflow itself. A profile on `develop` keeps pinning its released chart; it moves to
+the new one as for any chart change (above).
+
+To run it by hand, ahead of a release for instance, use **Actions → Upstream → Run workflow**,
+or:
+
+```bash
+gh workflow run upstream.yaml -f mode=pull-request                     # every app
+gh workflow run upstream.yaml -f mode=pull-request -f apps=wordcraft   # some apps
+gh workflow run upstream.yaml -f mode=report                           # the dashboard only
+```
+
+A pull request started by hand takes a release as soon as it is out: a person chose to run it.
+Locally, `python3 scripts/upstream.py report` prints the dashboard, with updatecli on `PATH` and
+`GITHUB_TOKEN` set.
+
 ## Two catalogs, one site
 
 GitHub Pages gives a repository one site, and a deployment replaces all of it. Each deployment
