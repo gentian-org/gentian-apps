@@ -22,7 +22,7 @@ image:
   # A digest keeps a manifest alive in GHCR even once untagged, so an ocb
   # retention sweep that prunes untagged versions would strand this. Immutable
   # tags in ocb are the real fix; this is the pin available without one.
-  digest: "sha256:67467ad5256f3dd43bdea07f97bf858142777e8748ffc4a9b9c9b9131a01a689"
+  digest: "sha256:bfd02d583fe12d9cbd16514cc26cc515b09f7f61924c31d7d592107a62231d51"
   # Fallback when digest is empty — a deliberate moving target, for development.
   tag: latest
   pullPolicy: IfNotPresent
