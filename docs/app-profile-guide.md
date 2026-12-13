@@ -410,7 +410,8 @@ is. What stands around the three numbers of an image tag is kept: a pin of
    ```
 
 3. **Write the entry** into the profile the source belongs to: an add-on's into the add-on's
-   profile, everything else into the app's. Raise the profile's `spec.version`.
+   profile, everything else into the app's. Raise the profile's `spec.version`, on `develop` to the next number with `-dev`
+   ([releasing.md](releasing.md#what-ci-publishes-from-where)).
 4. **Check it.** `python3 scripts/upstream.py check` needs no network and is what CI runs. It
    refuses an entry whose pin is missing, is not a version, or has no checksum beside it.
    With updatecli on `PATH` and `GITHUB_TOKEN` set, `python3 scripts/upstream.py report --apps <family>`

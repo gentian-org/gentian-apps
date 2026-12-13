@@ -79,7 +79,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.2.1"
+  version: "0.2.2-dev"
   launch: tile
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
