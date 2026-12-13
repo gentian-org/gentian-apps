@@ -483,6 +483,10 @@ One entry of each kind:
   built from it) are moved together, or neither is.
 - The chart packaged beside the image, or the chart whose `values.yaml` holds the pin, gets
   a new patch version.
+- A copy of an upstream image in the profile, for a Job that runs the app's image, moves with
+  the pin. Write it as the pin is, `repository:tag@sha256:…`; `check` refuses any other.
+- The profile keeps naming the released chart and the released `IMAGE_TAG` until someone
+  points it at the develop builds ([releasing.md](releasing.md#what-ci-publishes-from-where)).
 
 What an upstream project can publish to make its releases easy to follow is in
 [upstream-release-guide.md](upstream-release-guide.md). Every field of `spec.upstream` as the

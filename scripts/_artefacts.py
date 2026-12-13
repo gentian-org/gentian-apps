@@ -177,7 +177,11 @@ def parse_image(ref: str) -> ImageRef | None:
     if not ref or "${" in ref:
         return None
     if "@" in ref:
+        # repository[:tag]@digest: the runtime pulls by the digest, and the
+        # tag only says which one it was.
         name, reference = ref.split("@", 1)
+        if name.rfind(":") > name.rfind("/"):
+            name = name[: name.rfind(":")]
     else:
         slash = ref.rfind("/")
         colon = ref.rfind(":")
