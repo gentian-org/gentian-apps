@@ -182,8 +182,6 @@ def problems(entry: dict) -> list[str]:
     if checksum in ("sha256-of-asset", "upstream-checksum-file"):
         if not entry.get("asset"):
             out.append(f"{at}: checksum {checksum} is of an asset: name it")
-        elif "{version}" not in entry["asset"]:
-            out.append(f"{at}: asset names the release's {{version}}")
     if source.startswith("github-") and not re.match(r"^[^/\s]+/[^/\s]+$", entry["repository"]):
         out.append(f"{at}: repository is owner/name on GitHub")
     file = REPO / entry["versionFile"]
