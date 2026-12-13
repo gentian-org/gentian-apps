@@ -621,14 +621,47 @@ def source_link(entry: dict, version: str = "") -> str:
     return version or f"`{entry['repository']}`"
 
 
+# The products endoflife.date lists, by the repository an entry names. An entry
+# whose repository is not here gets no date.
+END_OF_LIFE = {
+    "docker.io/library/nextcloud": "nextcloud",
+    "docker.io/roundcube/roundcubemail": "roundcube",
+    "docker.io/valkey/valkey": "valkey",
+}
+
+
+def end_of_life(entry: dict, version: str, cache: dict[str, list]) -> str:
+    """What endoflife.date says of the release line a version is of: when it
+    ends, or that it has ended. Empty when the product or the line is not
+    listed, or the service does not answer: a report is written either way."""
+    product = END_OF_LIFE.get(entry["repository"])
+    if not product or not version:
+        return ""
+    if product not in cache:
+        try:
+            with fetch(f"https://endoflife.date/api/v1/products/{product}") as answer:
+                cache[product] = json.load(answer)["result"]["releases"]
+        except (OSError, ValueError, KeyError):
+            cache[product] = []
+    lines = [r for r in cache[product] if version == r["name"] or version.startswith(r["name"] + ".")]
+    if not lines:
+        return ""
+    line = max(lines, key=lambda r: len(r["name"]))
+    if line.get("isEol"):
+        return f"**{line['name']} is past its end of life**" + (f" ({line['eolFrom']})" if line.get("eolFrom") else "")
+    return f"{line['name']} ends {line['eolFrom']}" if line.get("eolFrom") else ""
+
+
 def dashboard(rows: list[dict], min_age: str) -> str:
+    ends: dict[str, list] = {}
     lines = [
         "What the catalog pins, against what upstream has released. Written by "
         "`scripts/upstream.py report` (`.github/workflows/upstream.yaml`); edits here are overwritten.",
         "",
         f"A release is due once it is {min_age} old. Due updates go into the monthly pull request "
         "(label `upstream-update`); a person can start one at any time from the Actions tab or with "
-        "`gh workflow run upstream.yaml -f mode=pull-request`.",
+        "`gh workflow run upstream.yaml -f mode=pull-request`. Where a release line ends is "
+        "[endoflife.date](https://endoflife.date)'s, for the products it lists.",
         "",
         "| App | Source | Pinned | Newest | Due | Status | Maintainer |",
         "|---|---|---|---|---|---|---|",
@@ -649,6 +682,8 @@ def dashboard(rows: list[dict], min_age: str) -> str:
             status = "newer, not due yet"
         if e.get("series"):
             status += f"; follows {e['series']}"
+        if ended := end_of_life(e, r["pinned"], ends):
+            status += f"; {ended}"
         if r["moved"]:
             status += f"; **upstream moved {r['pinned']}**: its {e['checksum']} is no longer the pinned one"
         newest = source_link(e, r["newest"]) if r["newest"] else "?"
