@@ -149,6 +149,16 @@ def entries(apps: set[str] | None = None) -> list[dict]:
     return out
 
 
+def copy_of(repository: str) -> str:
+    """A reference to an image of repository, with its tag and any digest."""
+    return rf"{re.escape(repository)}:[\w.-]+(?:@sha256:[0-9a-f]{{64}})?(?![\w.-])"
+
+
+def values_of(text: str) -> str:
+    """A YAML file without its comment lines."""
+    return "\n".join("" if line.lstrip().startswith("#") else line for line in text.splitlines())
+
+
 def problems(entry: dict) -> list[str]:
     """What is wrong with one entry: what the platform's schema refuses, and
     what this script cannot act on."""
@@ -209,6 +219,14 @@ def problems(entry: dict) -> list[str]:
         )
     elif checksum in HEX and not re.fullmatch(rf"[0-9a-f]{{{HEX[checksum]}}}", pin["checksum"]):
         out.append(f"{at}: {entry['checksumKey']} is not a {checksum} ({HEX[checksum]} hex digits)")
+    if source == "oci" and pin["core"]:
+        # A copy of the image in the profile (a Job that runs it) is the pin,
+        # tag and digest, or it drifts from what the chart runs. Comments
+        # are not copies.
+        want = f"{entry['repository']}:{pin['tag']}@{pin['checksum']}"
+        for found in sorted(set(re.findall(copy_of(entry["repository"]), values_of(entry["path"].read_text())))):
+            if found != want:
+                out.append(f"{at}: the profile runs {found}; a copy of the pinned image is {want}")
     return out
 
 
@@ -581,16 +599,56 @@ def bump_chart(chart: pathlib.Path) -> str:
     return new
 
 
+def bump_profile(path: pathlib.Path) -> str:
+    """The next development number of a profile whose bundle changed:
+    0.5.4 and 0.5.4-dev both become 0.5.5-dev (docs/releasing.md)."""
+    text = path.read_text()
+    found = re.search(r'(?m)^  version: "(\d+)\.(\d+)\.(\d+)(?:-dev)?"$', text)
+    if not found:
+        raise SystemExit(f"{path}: no spec.version to raise")
+    new = f"{found.group(1)}.{found.group(2)}.{int(found.group(3)) + 1}-dev"
+    path.write_text(text[: found.start()] + f'  version: "{new}"' + text[found.end() :])
+    return new
+
+
+def follow_copies(entry: dict, was: dict, now: dict) -> bool:
+    """A profile that runs the image a chart pins in a Job of its own names it
+    again, as repository:tag@digest: that copy moves with the pin. Comments
+    stay as they are."""
+    if entry["source"] != "oci" or (was["tag"], was["checksum"]) == (now["tag"], now["checksum"]):
+        return False
+    path = entry["path"]
+    old = re.compile(copy_of(entry["repository"]))
+    new = f"{entry['repository']}:{now['tag']}@{now['checksum']}"
+    lines = path.read_text().split("\n")
+    changed = [
+        line
+        if line.lstrip().startswith("#") or f"{entry['repository']}:{was['tag']}" not in line
+        else old.sub(new, line)
+        for line in lines
+    ]
+    if changed == lines:
+        return False
+    path.write_text("\n".join(changed))
+    return True
+
+
 def follow(before: dict[str, dict], chosen: list[dict]) -> list[str]:
     """After updatecli moved pins: IMAGE_TAG of every image whose version
-    file changed, and the patch version of every chart that carries a changed
-    image or changed values. Returns what it did, for the log."""
+    file changed, the patch version of every chart that carries a changed
+    image or changed values, and a profile's own copies of a moved image,
+    with its spec.version. Returns what it did, for the log."""
     moved: dict[str, list[tuple[str, str]]] = {}
+    profiles: set[pathlib.Path] = set()
     for entry in chosen:
         was, now = before[pipeline_name(entry)], pinned(entry)
         if (was["raw"], was["checksum"]) != (now["raw"], now["checksum"]):
             moved.setdefault(entry["versionFile"], []).append((was["core"], now["core"]))
+            if follow_copies(entry, was, now):
+                profiles.add(entry["path"])
     done, charts = [], set()
+    for path in sorted(profiles):
+        done.append(f"{path.relative_to(REPO)}: the Jobs' image follows; spec.version {bump_profile(path)}")
     jobs = image_jobs()
     for file, moves in sorted(moved.items()):
         path = REPO / file

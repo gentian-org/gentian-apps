@@ -61,7 +61,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.5-dev"
+  version: "0.5.6-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
@@ -189,7 +189,9 @@ spec:
   hooks:
     postInstall:
       # Docmost's own image, for its node and the two libraries below.
-      image: docker.io/docmost/docmost:0.95.0
+      # The image the chart runs, by its digest; scripts/upstream.py moves
+      # this copy with the chart's pin.
+      image: docker.io/docmost/docmost:0.95.0@sha256:41c8d777cf23c74e78f94e676aec328b7d7856f48df5e573543dac68d371e37c
       script: |
         #!/bin/sh
         set -eu

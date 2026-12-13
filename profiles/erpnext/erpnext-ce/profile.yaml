@@ -77,7 +77,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.5-dev"
+  version: "0.5.6-dev"
   upstream:
     - name: erpnext
       source: oci
@@ -281,7 +281,9 @@ spec:
       # app loses USER_ROLES. Administrator is never touched. A person who has not signed
       # in yet gets an account by email, which their first sign-in takes.
       syncJob:
-        image: docker.io/frappe/erpnext:v16.51.1
+        # The image the chart runs (its values' image.tag and image.digest);
+        # scripts/upstream.py moves this copy with that pin.
+        image: docker.io/frappe/erpnext:v16.51.1@sha256:85b63c68a1e7992179f5448f334916a49b2e47e5e7382fc346039d073bc7ca27
         env:
           - name: ADMIN_API_KEY
             secretKeyRef:

@@ -42,6 +42,12 @@ both: on `develop` the develop build must be in the registry, and with `--releas
 request into `main`, or `main`) only `IMAGE_TAG` is accepted. The end-to-end runs use the image
 the tree builds, whatever the profile names.
 
+On `develop` a profile may also still name the `IMAGE_TAG` of the last release, as `main`'s
+`versions.env` states it, the way it still names a released chart. An update of what an image
+is built from moves `IMAGE_TAG` before any build of it exists; develop clusters run the released
+image until the profile is pointed at the develop build, and `--released` holds the release to
+the new `IMAGE_TAG`.
+
 **A profile's version moves with its bundle, and a release carries no development number.** This
 is the next-dev model (gentian-os `docs/guides/deployment.md` §5.5): on `develop` a build's
 `spec.version` carries a `-dev` suffix, `0.5.1-dev`, and is bumped whenever the published bundle
@@ -99,6 +105,9 @@ those it derives:
   (`1.7.7-1` → `1.7.7-2`).
 - the patch version of every chart that is packaged beside a changed image or whose values
   changed.
+- a profile's own copy of a moved upstream image, such as a Job that runs the app's image, and
+  then the profile's `spec.version`. `upstream.py check` refuses a copy that is not the pin, tag
+  and digest.
 
 Sources that are one release seen twice move together or not at all: the tag an image is
 built from and the upstream image it is put on, for instance. They are the entries of one
@@ -107,8 +116,8 @@ version file whose version `IMAGE_TAG` starts with.
 An update that breaks by the source's `scheme` is named in the title: a new major, and with
 `semver-0` also a new 0.x minor. A source with a `hold` is reported with its reason and never
 updated. The workflow starts Apps CI on the pull request's branch, since a pull request it opens
-starts no workflow itself. A profile on `develop` keeps pinning its released chart; it moves to
-the new one as for any chart change (above).
+starts no workflow itself. A profile on `develop` keeps pinning its released chart and the
+released `IMAGE_TAG`; it moves to the new ones as for any chart or image change (above).
 
 The dashboard marks a source whose pinned tag upstream has moved: the checksum upstream
 gives for the pinned version is no longer the pinned one. For an image that is a rebuild of

@@ -33,9 +33,9 @@ What is checked:
   ghcr.io/gentian-org/<name>   CI must build <name> (a ref in
       .github/workflows/apps-ci.yaml). If images/<name>/versions.env pins an
       IMAGE_TAG, the tag must be it -- or, on develop, a develop-<sha7> build
-      -- and on develop the registry must hold it: IMAGE_TAG is there only
-      once a release has published it. Otherwise the registry must hold the
-      tag.
+      or the IMAGE_TAG of the last release (main's versions.env) -- and on
+      develop the registry must hold it: IMAGE_TAG is there only once a
+      release has published it. Otherwise the registry must hold the tag.
 
 A build of develop publishes an image only as develop-<sha7>; its IMAGE_TAG is
 published by the release from main (docs/releasing.md). A develop profile
@@ -44,6 +44,12 @@ next release: Nextcloud's 33.0.6-gentian7 sat in ImagePullBackOff, and its
 Helm install with it. So on develop a profile names the develop build, as it
 names a chart's -develop.<sha7>; --released (a pull request into main, or main
 itself) refuses a develop tag and asks for IMAGE_TAG again.
+
+An update of what an image is built from moves IMAGE_TAG in the same commit,
+before any build of it exists. So on develop a profile may also still name the
+image the last release published, as it still names a released chart: develop
+clusters run that one until the profile is pointed at the develop build, and
+--released holds the release to the new IMAGE_TAG.
   any other image              the registry must hold a manifest for it, asked
       anonymously as a cluster without pull secrets would. Docker Hub, which
       answers an unknown repository with 401, is asked through its own API.
@@ -59,6 +65,7 @@ from __future__ import annotations
 import argparse
 import pathlib
 import re
+import subprocess
 import sys
 
 import yaml
@@ -79,6 +86,25 @@ def built_tags() -> dict[str, str]:
             line = line.strip()
             if line.startswith("IMAGE_TAG="):
                 tags[env.parent.name] = line.split("=", 1)[1].strip().strip("\"'")
+    return tags
+
+
+def released_tags(ref: str) -> dict[str, str]:
+    """image name -> IMAGE_TAG as the last release states it, read from ref
+    (main). Empty when git or the ref is not there: no tag is then accepted
+    for being released."""
+    tags: dict[str, str] = {}
+    for env in REPO.glob("images/*/versions.env"):
+        shown = subprocess.run(
+            ["git", "-C", str(REPO), "show", f"{ref}:{env.relative_to(REPO)}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if shown.returncode == 0:
+            found = re.search(r"^IMAGE_TAG=(\S+)", shown.stdout, re.M)
+            if found:
+                tags[env.parent.name] = found.group(1).strip("\"'")
     return tags
 
 
@@ -147,7 +173,9 @@ def one_place_errors() -> list[str]:
         path = REPO / versions
         used.add(versions)
         if not path.is_file():
-            errors.append(f"{WORKFLOW.relative_to(REPO)}: job {job} builds {name} from {versions}, which does not exist")
+            errors.append(
+                f"{WORKFLOW.relative_to(REPO)}: job {job} builds {name} from {versions}, which does not exist"
+            )
         elif not re.search(r"^IMAGE_TAG=\S", path.read_text(), re.M):
             errors.append(f"{versions} sets no IMAGE_TAG, the tag {name} is published under")
     for env in sorted(REPO.glob("images/*/versions.env")):
@@ -171,7 +199,7 @@ def one_place_errors() -> list[str]:
                     if line.split("#")[0].strip() not in ('""', "''"):
                         errors.append(
                             f"{chart.relative_to(REPO)}/values.yaml names tag {line.strip()}; CI writes the "
-                            f"image's tag from its versions.env, so the chart names none (tag: \"\")"
+                            f'image\'s tag from its versions.env, so the chart names none (tag: "")'
                         )
                 meta = yaml.safe_load((chart / "Chart.yaml").read_text()) or {}
                 if "appVersion" in meta:
@@ -285,8 +313,14 @@ def profile_images(spec: dict):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--released", action="store_true", help="refuse develop builds: a release names IMAGE_TAG")
+    ap.add_argument(
+        "--release-ref",
+        default="origin/main",
+        help="git ref of the last release, whose IMAGE_TAG a develop profile may still name (default origin/main)",
+    )
     args = ap.parse_args()
     tags = built_tags()
+    released = {} if args.released else released_tags(args.release_ref)
     built = images_ci_builds()
     errors: list[str] = one_place_errors()
     warnings: list[str] = []
@@ -324,11 +358,12 @@ def main() -> int:
                         )
                         continue
                     if not DEVELOP.match(ref.reference or ""):
-                        if ref.reference != tags[name]:
+                        if ref.reference != tags[name] and ref.reference != released.get(name):
                             errors.append(
                                 f"{at} asks for {ref_text}, but images/{name}/versions.env builds "
-                                f"IMAGE_TAG={tags[name]}. The tenant would run a different build than "
-                                f"the one this repo produces."
+                                f"IMAGE_TAG={tags[name]}"
+                                + (f" and the last release {released[name]}" if name in released else "")
+                                + ". The tenant would run a different build than the one this repo produces."
                             )
                             continue
                         if args.released:
