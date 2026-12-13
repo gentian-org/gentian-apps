@@ -1,6 +1,6 @@
 # The base image by digest: this is the program that decides whether a
 # sign-in is genuine, and a rebuild must not change what it runs on.
-FROM docker.io/library/node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM docker.io/library/node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
 
 WORKDIR /usr/src/app
 
