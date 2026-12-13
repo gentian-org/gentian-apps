@@ -75,7 +75,7 @@ pinned and how a release is verified. `scripts/upstream.py` reads it and runs
 
 | When | What |
 |---|---|
-| every day | The dashboard issue **Upstream** (label `upstream-update`): per source, the version pinned, the newest release, the newest one that is due, whether it is held, and whether upstream moved the pinned tag. |
+| every day | The dashboard issue **Upstream** (label `upstream-update`): per source, the version pinned, the newest release, the newest one that is due, whether it is held, whether upstream moved the pinned tag, and when the pinned release line ends, for the products [endoflife.date](https://endoflife.date) lists (`END_OF_LIFE` in the script names them). |
 | the 1st of every month | One pull request into `develop`, from the branch `upstream/updates`, with every update that is due. A release is due once it is seven days old. |
 | by hand | Either of the two, now. |
 
