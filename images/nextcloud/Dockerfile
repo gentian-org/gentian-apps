@@ -32,8 +32,9 @@
 # See BUNDLE.md beside this file.
 
 ARG NEXTCLOUD_VERSION
+ARG NEXTCLOUD_DIGEST
 
-FROM docker.io/library/nextcloud:${NEXTCLOUD_VERSION} AS base
+FROM docker.io/library/nextcloud:${NEXTCLOUD_VERSION}@${NEXTCLOUD_DIGEST} AS base
 
 USER root
 

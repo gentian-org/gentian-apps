@@ -61,10 +61,19 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.3"
+  version: "0.5.4"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
+    - name: docmost
+      source: oci
+      repository: docker.io/docmost/docmost
+      versionFile: charts/docmost/values.yaml
+      key: image.tag
+      scheme: semver-0
+      checksum: digest
+      checksumKey: image.digest
+      maintainer: brandli
     - name: valkey
       source: oci
       repository: docker.io/valkey/valkey

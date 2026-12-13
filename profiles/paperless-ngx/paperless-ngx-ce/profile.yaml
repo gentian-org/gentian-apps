@@ -70,10 +70,19 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.7"
+  version: "0.5.8"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
+    - name: paperless-ngx
+      source: oci
+      repository: ghcr.io/paperless-ngx/paperless-ngx
+      versionFile: images/paperless-ngx/versions.env
+      key: PAPERLESS_VERSION
+      series: 3.x
+      checksum: digest
+      checksumKey: PAPERLESS_DIGEST
+      maintainer: brandli
     - name: valkey
       source: oci
       repository: docker.io/valkey/valkey

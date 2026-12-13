@@ -11,11 +11,11 @@
 {{- end }}
 
 {{- define "erpnext.image" -}}
-{{ .Values.image.repository }}:{{ .Values.image.tag }}
+{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}
 {{- end }}
 
 {{- define "erpnext.redisImage" -}}
-{{ .Values.redis.image.repository }}:{{ .Values.redis.image.tag }}
+{{ .Values.redis.image.repository }}:{{ .Values.redis.image.tag }}{{ with .Values.redis.image.digest }}@{{ . }}{{ end }}
 {{- end }}
 
 {{- define "erpnext.siteName" -}}
