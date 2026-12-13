@@ -65,7 +65,8 @@ probing remote extension repositories.
 ```
 
 Bump `IMAGE_TAG` in `versions.env` and `profiles/xwiki/profile.yaml` together.
-When changing `XWIKI_VERSION`, also refresh `FLAVOR_XIP_SHA256`:
+When changing `XWIKI_VERSION`, also refresh `XWIKI_DIGEST` (`docker buildx imagetools inspect
+docker.io/library/xwiki:<version>-postgres-tomcat`, the `Digest:` line) and `FLAVOR_XIP_SHA256`:
 
 ```bash
 V=17.10.9

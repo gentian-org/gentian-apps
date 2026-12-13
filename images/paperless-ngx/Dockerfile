@@ -15,8 +15,9 @@
 # in versions.env and nowhere else.
 
 ARG PAPERLESS_VERSION
+ARG PAPERLESS_DIGEST
 
-FROM ghcr.io/paperless-ngx/paperless-ngx:${PAPERLESS_VERSION} AS app
+FROM ghcr.io/paperless-ngx/paperless-ngx:${PAPERLESS_VERSION}@${PAPERLESS_DIGEST} AS app
 
 COPY gentian_paperless /usr/src/paperless/src/gentian_paperless
 

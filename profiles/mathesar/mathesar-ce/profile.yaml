@@ -66,7 +66,17 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.4"
+  version: "0.5.5"
+  upstream:
+    - name: mathesar
+      source: oci
+      repository: docker.io/mathesar/mathesar
+      versionFile: charts/mathesar/values.yaml
+      key: image.tag
+      scheme: semver-0
+      checksum: digest
+      checksumKey: image.digest
+      maintainer: brandli
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half

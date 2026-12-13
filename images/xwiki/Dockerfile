@@ -15,6 +15,7 @@
 # Global build args (declared before the first FROM so XWIKI_VERSION can be used
 # in the runtime stage's FROM line). Re-declared inside each stage that uses them.
 ARG XWIKI_VERSION
+ARG XWIKI_DIGEST
 ARG OIDC_VERSION
 
 # ---------------------------------------------------------------------------
@@ -49,7 +50,7 @@ RUN set -eu; \
 # ---------------------------------------------------------------------------
 # Stage 2 — the runtime image.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/xwiki:${XWIKI_VERSION}-postgres-tomcat
+FROM docker.io/library/xwiki:${XWIKI_VERSION}-postgres-tomcat@${XWIKI_DIGEST}
 
 # Re-declare after FROM so the global values are available in this stage.
 ARG XWIKI_VERSION

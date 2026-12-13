@@ -7,6 +7,9 @@ fullnameOverride: erpnext-ce
 image:
   repository: docker.io/frappe/erpnext
   tag: "v16.51.1"
+  # The digest of that tag, which the pod pulls by: a tag moved upstream
+  # changes nothing here.
+  digest: "sha256:85b63c68a1e7992179f5448f334916a49b2e47e5e7382fc346039d073bc7ca27"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -98,6 +101,7 @@ redis:
   image:
     repository: docker.io/valkey/valkey
     tag: "8.1.4-alpine"
+    digest: "sha256:e706d1213aaba6896c162bb6a3a9e1894e1a435f28f8f856d14fab2e10aa098b"
     pullPolicy: IfNotPresent
   cache:
     port: 13000
