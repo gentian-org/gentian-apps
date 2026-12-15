@@ -39,7 +39,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.4-dev"
+  version: "0.1.4"
   launch: none
   upstream:
     - name: flowable
@@ -75,7 +75,7 @@ spec:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: flowable
-      version: "0.1.2-develop.a649777"
+      version: "0.1.2"
 
     valueMapping:
       database:
