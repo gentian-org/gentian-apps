@@ -3,7 +3,7 @@
 #
 # Upstream (UCS-Care-Group/mailcraft, MIT OR Apache-2.0) publishes no image,
 # but every release carries the browser build as static files
-# (mailcraft-web-<version>.zip). This image serves that build unchanged; the
+# (mailcraft-web-<version>.tar.gz). This image serves that build unchanged; the
 # release and its checksum are pinned in versions.env.
 #
 # What serves it is images/app-host in jmap mode, given as the context named
@@ -20,10 +20,10 @@ ARG MAILCRAFT_VERSION
 ARG MAILCRAFT_WEB_SHA256
 USER root
 ADD --checksum=sha256:${MAILCRAFT_WEB_SHA256} \
-    https://github.com/UCS-Care-Group/mailcraft/releases/download/v${MAILCRAFT_VERSION}/mailcraft-web-${MAILCRAFT_VERSION}.zip /tmp/web.zip
+    https://github.com/UCS-Care-Group/mailcraft/releases/download/v${MAILCRAFT_VERSION}/mailcraft-web-${MAILCRAFT_VERSION}.tar.gz /tmp/web.tar.gz
 # The sample header rules are for other hosts; the server sets ours. The
 # hashed files are compressed once here and served as they are.
-RUN unzip -q /tmp/web.zip -d /tmp \
+RUN tar -xzf /tmp/web.tar.gz -C /tmp \
  && mv "/tmp/mailcraft-web-${MAILCRAFT_VERSION}" /site \
  && rm -f /site/.htaccess /site/_headers \
  && test -f /site/index.html \

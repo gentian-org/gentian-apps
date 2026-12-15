@@ -61,7 +61,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.3-dev"
+  version: "0.1.4-dev"
   launch: tile
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
@@ -69,7 +69,7 @@ spec:
     - name: mailcraft-web
       source: github-releases
       repository: UCS-Care-Group/mailcraft
-      asset: mailcraft-web-{version}.zip
+      asset: mailcraft-web-{version}.tar.gz
       versionFile: images/mailcraft/versions.env
       key: MAILCRAFT_VERSION
       scheme: semver-0
