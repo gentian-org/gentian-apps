@@ -809,7 +809,7 @@ def git(*args: str) -> str:
 
 def pull_request(rows: list[dict], followed: list[str]) -> None:
     broken = [r for r in rows if breaking(r["entry"], r["pinned"], r["due"])]
-    names = ", ".join(f"{r['entry']['family']} {r['due']}" for r in broken)
+    names = ", ".join(dict.fromkeys(f"{r['entry']['family']} {r['due']}" for r in broken))
     title = "Upstream updates" + (f" (breaking: {names})" if broken else "")
     body = [
         "Upstream releases that are due, from each profile's `spec.upstream` (`scripts/upstream.py`).",
@@ -876,6 +876,12 @@ def pull_request(rows: list[dict], followed: list[str]) -> None:
             cwd=REPO,
             check=True,
         )
+    # A pull request opened with a workflow's token starts no workflow of its
+    # own (GitHub's rule against loops): Apps CI is started on the branch, so
+    # its checks land on the head the pull request shows.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        subprocess.run(["gh", "workflow", "run", "apps-ci.yaml", "--ref", BRANCH], cwd=REPO, check=True)
+        print(f"Apps CI started on {BRANCH}")
 
 
 def main() -> int:

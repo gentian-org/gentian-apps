@@ -12,9 +12,9 @@ name: Upstream
 #                    out: a person chose to.
 #
 # A pull request opened with this workflow's token starts no workflow of its
-# own (GitHub's rule against loops), so this starts Apps CI on its branch: the
-# checks land on the branch's head, which is what the pull request shows and
-# its branch rules require.
+# own (GitHub's rule against loops), so upstream.py starts Apps CI on its
+# branch once it has pushed: the checks land on the branch's head, which is
+# what the pull request shows and its branch rules require.
 
 on:
   schedule:
@@ -101,16 +101,3 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           python3 scripts/upstream.py pull-request --apps "${APPS}" ${AGE}
-
-      - name: Start Apps CI on the pull request's branch
-        if: steps.mode.outputs.mode == 'pull-request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          branch="$(gh pr list --label upstream-update --state open --base develop --json headRefName --jq '.[0].headRefName // empty')"
-          if [ -z "${branch}" ]; then
-            echo "No open upstream pull request."
-            exit 0
-          fi
-          gh workflow run apps-ci.yaml --ref "${branch}"
-          echo "Apps CI started on ${branch}." >> "$GITHUB_STEP_SUMMARY"
