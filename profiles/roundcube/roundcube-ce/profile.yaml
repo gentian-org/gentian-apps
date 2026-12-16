@@ -110,7 +110,26 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.2.1"
+  version: "0.2.3"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum.
+  upstream:
+    - name: roundcube
+      source: oci
+      repository: docker.io/roundcube/roundcubemail
+      versionFile: images/roundcube/versions.env
+      key: ROUNDCUBE_IMAGE
+      checksum: digest
+      maintainer: brandli
+    - name: carddav
+      source: github-releases
+      repository: mstilkerich/rcmcarddav
+      asset: carddav-v{version}.tar.gz
+      versionFile: images/roundcube/versions.env
+      key: CARDDAV_VERSION
+      checksum: sha256-of-asset
+      checksumKey: CARDDAV_SHA256
+      maintainer: brandli
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half

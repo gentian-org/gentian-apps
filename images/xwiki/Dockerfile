@@ -1,5 +1,7 @@
 # Gentian XWiki bundle — see BUNDLE.md for contents.
-# Build args must match versions.env.
+# Every key of versions.env is passed as a build argument (CI's image action,
+# or build.sh locally), and no ARG here has a default: a version is written
+# in versions.env and nowhere else.
 #
 # What this image adds to the stock Docker Official xwiki image:
 #   1. The Standard Flavor offline repository (XIP), baked at /opt/gentian and
@@ -12,13 +14,14 @@
 
 # Global build args (declared before the first FROM so XWIKI_VERSION can be used
 # in the runtime stage's FROM line). Re-declared inside each stage that uses them.
-ARG XWIKI_VERSION=17.10.9
-ARG OIDC_VERSION=2.29.1
+ARG XWIKI_VERSION
+ARG XWIKI_DIGEST
+ARG OIDC_VERSION
 
 # ---------------------------------------------------------------------------
 # Stage 1 — resolve the OIDC authenticator + deps as JARs.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/maven:3.10.0-eclipse-temurin-27@sha256:a83dca2f65c72ace081f55a63231adbd6d88741caa4fdc68f7d5c9e450d1070c AS oidcdeps
+FROM --platform=$BUILDPLATFORM docker.io/library/maven:3.10.0-eclipse-temurin-27@sha256:a83dca2f65c72ace081f55a63231adbd6d88741caa4fdc68f7d5c9e450d1070c AS oidcdeps
 ARG OIDC_VERSION
 WORKDIR /build
 COPY oidc-pom.xml pom.xml
@@ -47,7 +50,7 @@ RUN set -eu; \
 # ---------------------------------------------------------------------------
 # Stage 2 — the runtime image.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/xwiki:${XWIKI_VERSION}-postgres-tomcat
+FROM docker.io/library/xwiki:${XWIKI_VERSION}-postgres-tomcat@${XWIKI_DIGEST}
 
 # Re-declare after FROM so the global values are available in this stage.
 ARG XWIKI_VERSION

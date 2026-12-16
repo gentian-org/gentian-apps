@@ -3,4 +3,3 @@ name: paperless-ngx
 description: Paperless-ngx (scan, OCR and archive documents) for Gentian OS tenants
 type: application
 version: 0.1.2
-appVersion: "3.3.3"

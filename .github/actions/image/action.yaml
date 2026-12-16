@@ -7,9 +7,26 @@ inputs:
   dir:
     description: Directory holding the Dockerfile; also the build context.
     required: true
+  name:
+    description: >
+      The image's name under the workflow's REGISTRY and IMAGE_ORG. With
+      `versions`, the refs are this name at IMAGE_TAG and at the commit.
+    required: false
+    default: ""
+  versions:
+    description: >
+      The image's versions.env: KEY=value lines, comments and blank lines
+      ignored. Every key is passed as a build argument, so a version is
+      written there and nowhere else, and IMAGE_TAG is the tag a release
+      publishes. Needs `name`; `refs` is then left out.
+    required: false
+    default: ""
   refs:
-    description: Full image references, one per line.
-    required: true
+    description: >
+      Full image references, one per line. Only for an image without a
+      versions.env; otherwise derived from `name` and `versions`.
+    required: false
+    default: ""
   contexts:
     description: >
       Further build contexts, one name=directory per line, which the
@@ -18,7 +35,9 @@ inputs:
     required: false
     default: ""
   args:
-    description: Build arguments, one NAME=value per line.
+    description: >
+      Build arguments besides those of `versions`, one NAME=value per line:
+      what is not a version, such as which app a shared Dockerfile builds.
     required: false
     default: ""
   platforms:
@@ -43,9 +62,67 @@ inputs:
   publish:
     description: '"true" pushes the image; anything else only builds it.'
     required: true
+outputs:
+  image-tag:
+    description: IMAGE_TAG from `versions`, the tag a release publishes.
+    value: ${{ steps.versions.outputs.image-tag }}
+  tag:
+    description: >
+      The tag this build publishes or would publish: `develop-tag` on a
+      develop build, IMAGE_TAG otherwise. A chart packaged beside the image
+      names it.
+    value: ${{ steps.versions.outputs.tag }}
 runs:
   using: composite
   steps:
+    - name: Versions
+      id: versions
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        VERSIONS: ${{ inputs.versions }}
+        REFS: ${{ inputs.refs }}
+        ARGS: ${{ inputs.args }}
+        DEVELOP_TAG: ${{ inputs.develop-tag }}
+      run: |
+        if [ -z "${VERSIONS}" ]; then
+          if [ -z "${REFS}" ]; then
+            echo "::error::give either versions (with name) or refs" >&2
+            exit 1
+          fi
+          {
+            echo "refs<<__REFS__"; printf '%s\n' "${REFS}"; echo "__REFS__"
+            echo "args<<__ARGS__"; printf '%s\n' "${ARGS}"; echo "__ARGS__"
+            echo "image-tag="
+            echo "tag=${DEVELOP_TAG}"
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ -z "${NAME}" ] || [ -n "${REFS}" ]; then
+          echo "::error::versions needs name, and derives the refs itself" >&2
+          exit 1
+        fi
+        # KEY=value, the value as written; quotes around it are dropped.
+        pairs="$(sed -nE 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/\1=\2/p' "${VERSIONS}" \
+          | sed -E "s/^([^=]+)=[\"'](.*)[\"'][[:space:]]*$/\1=\2/; s/[[:space:]]+$//")"
+        image_tag="$(printf '%s\n' "${pairs}" | sed -n 's/^IMAGE_TAG=//p' | tail -n1)"
+        if [ -z "${image_tag}" ]; then
+          echo "::error::${VERSIONS} sets no IMAGE_TAG" >&2
+          exit 1
+        fi
+        repo="${REGISTRY}/${IMAGE_ORG}/${NAME}"
+        {
+          echo "refs<<__REFS__"
+          printf '%s:%s\n%s:%s\n' "${repo}" "${image_tag}" "${repo}" "${GITHUB_SHA}"
+          echo "__REFS__"
+          echo "args<<__ARGS__"
+          printf '%s\n' "${pairs}"
+          [ -n "${ARGS}" ] && printf '%s\n' "${ARGS}"
+          echo "__ARGS__"
+          echo "image-tag=${image_tag}"
+          echo "tag=${DEVELOP_TAG:-${image_tag}}"
+        } >> "$GITHUB_OUTPUT"
+
     - name: Emulation
       if: inputs.emulate != ''
       uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
@@ -66,7 +143,7 @@ runs:
       id: refs
       shell: bash
       env:
-        REFS: ${{ inputs.refs }}
+        REFS: ${{ steps.versions.outputs.refs }}
         DEVELOP_TAG: ${{ inputs.develop-tag }}
       run: |
         # A ref is <repository>:<tag>; the tag is what follows the last colon.
@@ -93,7 +170,7 @@ runs:
         context: ${{ inputs.dir }}
         build-contexts: ${{ inputs.contexts }}
         tags: ${{ steps.refs.outputs.refs }}
-        build-args: ${{ inputs.args }}
+        build-args: ${{ steps.versions.outputs.args }}
         platforms: ${{ inputs.platforms }}
         push: ${{ inputs.publish == 'true' }}
 

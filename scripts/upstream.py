@@ -1,0 +1,938 @@
+#!/usr/bin/env python3
+"""Upstream releases, read from each profile's spec.upstream (gentian-os#1881).
+
+A profile names the sources its app is built from, where the catalog pins
+each version (one place, gentian-apps#448), and how a new release is verified.
+Every entry is three independent answers, and this script has one small piece
+per answer, so a new channel is one new piece and not a new code path per app:
+
+  source      where releases are listed    github-releases, github-tags, oci
+  pin         where the catalog writes it  KEY in an env file, a path in a
+                                           YAML file; a plain version, a tag,
+                                           or an image reference tag@digest
+  checksum    how a release is verified    upstream-checksum-file,
+                                           sha256-of-asset, commit, digest
+
+updatecli finds the releases, filters them by age and version and writes the
+pins; it is found on PATH, or at $UPDATECLI. What follows from a moved pin is
+the catalog's own rule and is done here: IMAGE_TAG, and the patch version of
+every chart whose image or values changed.
+
+  check            every entry is well formed, its pin exists and is a
+                   version, and its checksum is pinned. Run by CI; no network.
+  report           per source: the version pinned, the newest release, the
+                   newest one old enough to adopt, whether it is held, and
+                   whether upstream moved the pinned tag (its checksum no
+                   longer matches). Written to the dashboard issue "Upstream"
+                   (--issue), or printed.
+  apply            writes every update that is due into the working tree and
+                   stops: for a person who wants to look or build first.
+  pull-request     apply, then one pull request into develop from the branch
+                   upstream/updates. A release counts only once it is
+                   --min-age old (7d); --any-age drops that for a run a person
+                   starts. An update that breaks by the source's scheme (a new
+                   major; with semver-0 also a new 0.x minor) is named in the
+                   title.
+  verify           prints the checksum of one release (used by the manifests).
+
+  --apps a,b       only the profiles of these families (wordcraft, nextcloud).
+  --root DIR       the catalog's checkout; this script's own by default.
+
+GITHUB_TOKEN is read for GitHub's API; pull-request also needs git and gh
+signed in to push the branch and open the pull request.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+import yaml
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+PIPELINE = "upstream"
+LABEL = "upstream-update"
+BRANCH = "upstream/updates"
+ISSUE_TITLE = "Upstream"
+REPORTS = pathlib.Path("/tmp/updatecli/report")
+NAME = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+SERIES = re.compile(r"^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?\.x$")
+# A tag as upstreams write them: v20.1.0, 1.7.7-apache-nonroot, 0.10.2-slim.
+# What is around the three numbers is the tag's flavor, and an update keeps it.
+TAG = re.compile(r"^(?P<prefix>v?)(?P<core>\d+\.\d+\.\d+)(?P<suffix>(?:[-+.][0-9A-Za-z.+-]+)?)$")
+IMAGE_REF = re.compile(r"^(?P<repo>[^@\s]+/[^@:\s]+):(?P<tag>[^@:/\s]+)(?:@(?P<digest>sha256:[0-9a-f]{64}))?$")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+HEX = {"sha256-of-asset": 64, "upstream-checksum-file": 64, "commit": 40}
+KINDS = {"github-releases", "github-tags", "oci", "helm"}
+CHECKSUMS = {"sha256-of-asset", "upstream-checksum-file", "cosign", "digest", "commit"}
+# The combinations of source and checksum this script can follow.
+HANDLED = {
+    ("github-releases", "upstream-checksum-file"),
+    ("github-releases", "sha256-of-asset"),
+    ("github-releases", "commit"),
+    ("github-tags", "commit"),
+    ("oci", "digest"),
+}
+
+
+# ── Pins: where the catalog writes a version ───────────────────────────────
+
+
+def read_pin(file: pathlib.Path, key: str) -> str | None:
+    """The value at key: a variable of an env file, a dotted path in YAML."""
+    if file.suffix in (".yaml", ".yml"):
+        node = yaml.safe_load(file.read_text())
+        for part in key.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return None
+            node = node[part]
+        return None if isinstance(node, (dict, list)) or node is None else str(node)
+    for line in file.read_text().splitlines():
+        if line.startswith(f"{key}="):
+            return line.split("=", 1)[1].strip().strip("\"'")
+    return None
+
+
+def write_env(file: pathlib.Path, key: str, value: str) -> None:
+    text = file.read_text()
+    file.write_text(re.sub(rf"(?m)^{re.escape(key)}=.*$", f"{key}={value}", text, count=1))
+
+
+def pinned(entry: dict) -> dict:
+    """What the catalog pins for an entry: the tag, its three parts, the
+    checksum, and whether the pin is a whole image reference."""
+    file = REPO / entry["versionFile"]
+    raw = read_pin(file, entry["key"]) or ""
+    ref = IMAGE_REF.match(raw) if entry["source"] == "oci" else None
+    tag = ref.group("tag") if ref else raw
+    parts = TAG.match(tag)
+    if ref:
+        checksum = ref.group("digest") or ""
+    elif entry.get("checksumKey"):
+        checksum = read_pin(file, entry["checksumKey"]) or ""
+    else:
+        checksum = ""
+    return {
+        "raw": raw,
+        "reference": ref.group("repo") if ref else "",
+        "tag": tag,
+        "prefix": parts.group("prefix") if parts else "",
+        "core": parts.group("core") if parts else "",
+        "suffix": parts.group("suffix") if parts else "",
+        "checksum": checksum,
+    }
+
+
+# ── Reading the entries ────────────────────────────────────────────────────
+
+
+def entries(apps: set[str] | None = None) -> list[dict]:
+    """Every spec.upstream entry, with the profile it is in and its family."""
+    out = []
+    for path in sorted(REPO.glob("profiles/**/profile.yaml")):
+        doc = yaml.safe_load(path.read_text()) or {}
+        family = ((doc.get("metadata") or {}).get("labels") or {}).get("gentianos.io/profile-family") or path.parts[-3]
+        if apps and family not in apps:
+            continue
+        for entry in (doc.get("spec") or {}).get("upstream") or []:
+            out.append({**entry, "profile": doc["metadata"]["name"], "family": family, "path": path})
+    return out
+
+
+def copy_of(repository: str) -> str:
+    """A reference to an image of repository, with its tag and any digest."""
+    return rf"{re.escape(repository)}:[\w.-]+(?:@sha256:[0-9a-f]{{64}})?(?![\w.-])"
+
+
+def values_of(text: str) -> str:
+    """A YAML file without its comment lines."""
+    return "\n".join("" if line.lstrip().startswith("#") else line for line in text.splitlines())
+
+
+def problems(entry: dict) -> list[str]:
+    """What is wrong with one entry: what the platform's schema refuses, and
+    what this script cannot act on."""
+    at = f"{entry['path'].relative_to(REPO)}: spec.upstream {entry.get('name')!r}"
+    out = []
+    for field in ("name", "source", "repository", "versionFile", "key", "checksum", "maintainer"):
+        if not entry.get(field):
+            out.append(f"{at}: {field} is required")
+    if out:
+        return out
+    source, checksum = entry["source"], entry["checksum"]
+    if not NAME.match(entry["name"]):
+        out.append(f"{at}: name is not a DNS label")
+    if source not in KINDS:
+        out.append(f"{at}: source {source!r} is none of {sorted(KINDS)}")
+    if checksum not in CHECKSUMS:
+        out.append(f"{at}: checksum {checksum!r} is none of {sorted(CHECKSUMS)}")
+    if entry.get("asset") and source != "github-releases":
+        out.append(f"{at}: asset is for source github-releases")
+    if checksum in HEX and not entry.get("checksumKey"):
+        out.append(f"{at}: checksum {checksum} needs checksumKey")
+    if entry.get("series") and not SERIES.match(str(entry["series"])):
+        out.append(f"{at}: series {entry['series']!r} is not like 18.x or 0.20.x")
+    if entry.get("scheme", "semver") not in ("semver", "semver-0"):
+        out.append(f"{at}: scheme is semver or semver-0")
+    if "hold" in entry and len(str((entry.get("hold") or {}).get("reason") or "")) < 10:
+        out.append(f"{at}: a hold says why, in reason (10 characters or more)")
+    if (source, checksum) not in HANDLED:
+        out.append(f"{at}: scripts/upstream.py does not handle source {source} with checksum {checksum} yet")
+        return out
+    if checksum in ("sha256-of-asset", "upstream-checksum-file"):
+        if not entry.get("asset"):
+            out.append(f"{at}: checksum {checksum} is of an asset: name it")
+    if source.startswith("github-") and not re.match(r"^[^/\s]+/[^/\s]+$", entry["repository"]):
+        out.append(f"{at}: repository is owner/name on GitHub")
+    file = REPO / entry["versionFile"]
+    if not file.is_file():
+        out.append(f"{at}: versionFile {entry['versionFile']} does not exist")
+        return out
+    pin = pinned(entry)
+    if not pin["raw"]:
+        out.append(f"{at}: {entry['versionFile']} has no {entry['key']}")
+        return out
+    if not pin["core"]:
+        out.append(f"{at}: {entry['key']}={pin['raw']} is not a version (1.2.3, with what the tag adds around it)")
+    if source != "oci" and (pin["prefix"] or pin["suffix"]):
+        out.append(
+            f"{at}: {entry['key']}={pin['raw']} is pinned as the bare version, without {pin['prefix'] or pin['suffix']!r}"
+        )
+    if pin["reference"] and pin["reference"] != entry["repository"]:
+        out.append(f"{at}: {entry['key']} pins {pin['reference']}, not repository {entry['repository']}")
+    if entry.get("checksumKey") and read_pin(file, entry["checksumKey"]) is None:
+        out.append(f"{at}: {entry['versionFile']} has no {entry['checksumKey']}")
+    elif checksum == "digest" and not DIGEST.fullmatch(pin["checksum"]):
+        out.append(
+            f"{at}: checksum digest, and no digest is pinned: write {entry['key']} as tag@sha256:..., "
+            "or name the digest's place in checksumKey"
+        )
+    elif checksum in HEX and not re.fullmatch(rf"[0-9a-f]{{{HEX[checksum]}}}", pin["checksum"]):
+        out.append(f"{at}: {entry['checksumKey']} is not a {checksum} ({HEX[checksum]} hex digits)")
+    if source == "oci" and pin["core"]:
+        # A copy of the image in the profile (a Job that runs it) is the pin,
+        # tag and digest, or it drifts from what the chart runs. Comments
+        # are not copies.
+        want = f"{entry['repository']}:{pin['tag']}@{pin['checksum']}"
+        for found in sorted(set(re.findall(copy_of(entry["repository"]), values_of(entry["path"].read_text())))):
+            if found != want:
+                out.append(f"{at}: the profile runs {found}; a copy of the pinned image is {want}")
+    return out
+
+
+def lockstep(chosen: list[dict]) -> list[list[dict]]:
+    """Entries that are one release seen twice, such as an app's source tag
+    and its image: the same version file, the same version, and IMAGE_TAG
+    starts with it. They move together or not at all."""
+    groups: dict[tuple, list[dict]] = {}
+    for entry in chosen:
+        file = REPO / entry["versionFile"]
+        if file.suffix != ".env":
+            continue
+        core = pinned(entry)["core"]
+        image = TAG.match(read_pin(file, "IMAGE_TAG") or "")
+        if core and image and image.group("core") == core:
+            groups.setdefault((entry["versionFile"], core), []).append(entry)
+    return [g for g in groups.values() if len(g) > 1]
+
+
+# ── Checksums: how a release is verified ───────────────────────────────────
+
+
+def fetch(url: str):
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "upstream-check"}), timeout=120)
+
+
+def listed_checksum(base: str, name: str) -> str:
+    """The SHA-256 a release's checksum file lists for one asset."""
+    for sums in ("SHA256SUMS", "SHA256SUMS.txt"):
+        try:
+            lines = fetch(f"{base}/{sums}").read().decode().splitlines()
+        except urllib.error.HTTPError as err:
+            if err.code != 404:
+                raise
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) == 2 and fields[1].lstrip("*") == name and re.fullmatch(r"[0-9a-f]{64}", fields[0]):
+                return fields[0]
+        raise SystemExit(f"{base}/{sums} does not list {name}")
+    raise urllib.error.HTTPError(base, 404, "no SHA256SUMS or SHA256SUMS.txt", None, None)
+
+
+def verify(kind: str, repository: str, version: str, asset: str = "") -> str:
+    """The checksum of one release, read from upstream. A project tags a
+    release v1.2.3 or 1.2.3; both are tried."""
+    tags = [f"v{version}", version]
+    if kind == "commit":
+        refs = [f"refs/tags/{t}{peel}" for t in tags for peel in ("^{}", "")]
+        listed = subprocess.run(
+            ["git", "ls-remote", f"https://github.com/{repository}.git", *refs],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        found = dict(reversed(line.split("\t")) for line in listed.splitlines() if "\t" in line)
+        for ref in refs:  # the commit an annotated tag names comes first
+            if ref in found:
+                return found[ref]
+        raise SystemExit(f"{repository} has no tag {' or '.join(tags)}")
+    name = asset.replace("{version}", version)
+    for tag in tags:
+        base = f"https://github.com/{repository}/releases/download/{tag}"
+        try:
+            if kind == "upstream-checksum-file":
+                return listed_checksum(base, name)
+            digest = hashlib.sha256()
+            with fetch(f"{base}/{name}") as body:
+                for block in iter(lambda: body.read(1 << 20), b""):
+                    digest.update(block)
+            return digest.hexdigest()
+        except urllib.error.HTTPError as err:
+            if err.code != 404:
+                raise
+    raise SystemExit(f"{repository} has no release {' or '.join(tags)} with {name}")
+
+
+def checksum_source(entry: dict, version: str) -> dict:
+    """The updatecli source that yields the checksum of one version; version
+    is a literal, or the template of the version source."""
+    if entry["checksum"] == "digest":
+        pin = pinned(entry)
+        return {
+            "kind": "dockerdigest",
+            "spec": {"image": entry["repository"], "tag": f"{pin['prefix']}{version}{pin['suffix']}", "hidetag": True},
+            "transformers": [{"trimprefix": "@"}],
+        }
+    command = [
+        sys.executable,
+        str(pathlib.Path(__file__).resolve()),
+        "verify",
+        entry["checksum"],
+        entry["repository"],
+        version,
+        entry.get("asset", ""),
+    ]
+    return {"kind": "shell", "spec": {"command": " ".join(f'"{c}"' for c in command)}}
+
+
+# ── Sources: where releases are listed ─────────────────────────────────────
+
+
+def constraint(entry: dict, pin: dict) -> str:
+    """The versions to look at: the series, or anything from the pinned one."""
+    if entry.get("series"):
+        return str(entry["series"])
+    return f">={pin['core']}"
+
+
+def version_source(entry: dict, pattern: str, min_age: str | None) -> dict:
+    """The updatecli source that yields the newest version matching pattern,
+    as the bare version: what the tag adds around it is cut off."""
+    pin = pinned(entry)
+    age = {"age": {"minimum": min_age}} if min_age else {}
+    if entry["source"] == "oci":
+        flavor = rf"^{re.escape(pin['prefix'])}(\d+\.\d+\.\d+){re.escape(pin['suffix'])}$"
+        source = {
+            "kind": "dockerimage",
+            "spec": {
+                "image": entry["repository"],
+                "tagfilter": flavor,
+                "versionfilter": {"kind": "regex/semver", "regex": flavor, "pattern": pattern},
+                **age,
+            },
+            "transformers": [],
+        }
+        if pin["prefix"]:
+            source["transformers"].append({"trimprefix": pin["prefix"]})
+        if pin["suffix"]:
+            source["transformers"].append({"trimsuffix": pin["suffix"]})
+        return source
+    if entry["source"] == "github-tags":
+        return {
+            "kind": "gittag",
+            "spec": {
+                "url": f"https://github.com/{entry['repository']}.git",
+                "versionfilter": {"kind": "semver", "pattern": pattern},
+                **age,
+            },
+            "transformers": [{"trimprefix": "v"}],
+        }
+    owner, repo = entry["repository"].split("/", 1)
+    return {
+        "kind": "githubrelease",
+        "spec": {
+            "owner": owner,
+            "repository": repo,
+            "token": '{{ requiredEnv "GITHUB_TOKEN" }}',
+            "typefilter": {"release": True, "prerelease": False, "draft": False},
+            "versionfilter": {"kind": "semver", "pattern": pattern},
+            **age,
+        },
+        "transformers": [{"trimprefix": "v"}],
+    }
+
+
+# ── Manifests ──────────────────────────────────────────────────────────────
+
+
+def pipeline_name(entry: dict) -> str:
+    return f"{entry['family']}: {entry['name']} ({entry['repository']})"
+
+
+def pin_target(entry: dict, key: str, value: str, name: str) -> dict:
+    file = entry["versionFile"]
+    if file.endswith((".yaml", ".yml")):
+        spec = {"file": file, "key": "$." + key, "value": value}
+        return {"name": f"{file}: {name}", "kind": "yaml", "disablesourceinput": True, "spec": spec}
+    spec = {"file": file, "matchpattern": rf"(?m)^{re.escape(key)}=.*$", "replacepattern": f"{key}={value}"}
+    return {"name": f"{file}: {name}", "kind": "file", "disablesourceinput": True, "spec": spec}
+
+
+def manifest(entry: dict, *, pattern: str | None = None, min_age: str | None = None, write: bool = False) -> dict:
+    """One updatecli pipeline for one entry. Without write it only looks: the
+    newest version in pattern, its checksum, and the checksum upstream gives
+    for the pinned version today."""
+    pin = pinned(entry)
+    version = version_source(entry, pattern or constraint(entry, pin), min_age)
+    version["name"] = f"newest of {entry['repository']}" + (f" at least {min_age} old" if min_age else "")
+    if not version["transformers"]:
+        del version["transformers"]
+    checksum = checksum_source(entry, '{{ source "version" }}')
+    checksum.update(name=f"{entry['checksum']} of that version", dependson=["version"])
+    doc: dict = {"name": pipeline_name(entry), "pipelineid": PIPELINE, "sources": {"version": version}}
+    if not write:
+        if min_age:
+            return doc
+        again = checksum_source(entry, pin["core"])
+        again["name"] = f"{entry['checksum']} of the pinned {pin['core']}, as upstream has it now"
+        doc["sources"]["pinned"] = again
+        return doc
+    doc["sources"]["checksum"] = checksum
+    tag = f'{pin["prefix"]}{{{{ source "version" }}}}{pin["suffix"]}'
+    found = '{{ source "checksum" }}'
+    if pin["reference"]:
+        doc["targets"] = {"pin": pin_target(entry, entry["key"], f"{pin['reference']}:{tag}@{found}", entry["key"])}
+    else:
+        doc["targets"] = {"pin": pin_target(entry, entry["key"], tag, entry["key"])}
+        if entry.get("checksumKey"):
+            doc["targets"]["checksum"] = pin_target(entry, entry["checksumKey"], found, entry["checksumKey"])
+    return doc
+
+
+def render(chosen: list[dict], out: pathlib.Path, exact: dict[str, str] | None = None, **kw) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for entry in chosen:
+        name = pipeline_name(entry)
+        doc = manifest(entry, pattern=(exact or {}).get(name), **kw)
+        (out / f"{entry['family']}--{entry['name']}.yaml").write_text(yaml.safe_dump(doc, sort_keys=False, width=1000))
+
+
+# ── Running updatecli ──────────────────────────────────────────────────────
+
+
+def updatecli() -> str:
+    found = os.environ.get("UPDATECLI") or shutil.which("updatecli")
+    if not found:
+        sys.exit("updatecli is not on PATH; set UPDATECLI to it")
+    return found
+
+
+def run(command: str, config: pathlib.Path) -> tuple[int, dict[str, dict]]:
+    """Runs updatecli; returns its exit code and, per pipeline name, what its
+    sources found."""
+    shutil.rmtree(REPORTS, ignore_errors=True)
+    done = subprocess.run(
+        [
+            updatecli(),
+            "pipeline",
+            command,
+            "--config",
+            str(config),
+            "--export-report-to-yaml",
+            "--disable-udash-report",
+        ],
+        cwd=REPO,
+        check=False,
+        stdout=sys.stderr,
+    )
+    found: dict[str, dict] = {}
+    for report in REPORTS.glob("*/*.yaml"):
+        doc = yaml.safe_load(report.read_text()) or {}
+        sources = doc.get("sources") or {}
+        version = sources.get("version") or {}
+        again = sources.get("pinned") or {}
+        # A report holds what a source found before its transformers ran:
+        # the tag as upstream writes it, a digest with its "@".
+        tag = TAG.match(str(version.get("information") or ""))
+        checksum = re.search(r"sha256:[0-9a-f]{64}|[0-9a-f]{40,64}", str(again.get("information") or ""))
+        found[doc.get("name", "")] = {
+            "version": tag.group("core") if tag else "",
+            "ok": version.get("result") == "✔" and bool(tag),
+            "error": doc.get("err") or version.get("description") or "",
+            "pinned": checksum.group() if checksum and again.get("result") == "✔" else "",
+        }
+    return done.returncode, found
+
+
+def breaking(entry: dict, old: str, new: str) -> bool:
+    a, b = old.split("."), new.split(".")
+    if len(a) != 3 or len(b) != 3 or a[0] != b[0]:
+        return True
+    return entry.get("scheme", "semver") == "semver-0" and a[0] == "0" and a[1] != b[1]
+
+
+def survey(chosen: list[dict], min_age: str | None) -> list[dict]:
+    """Per entry: pinned, newest, newest old enough, and whether upstream
+    still gives the pinned checksum; through updatecli dry runs."""
+    rows = []
+    live = [e for e in chosen if not e.get("hold")]
+    with tempfile.TemporaryDirectory() as tmp:
+        newest_dir, due_dir = pathlib.Path(tmp, "newest"), pathlib.Path(tmp, "due")
+        render(chosen, newest_dir)
+        _, newest = run("diff", newest_dir)
+        due = {}
+        if live and min_age:
+            render(live, due_dir, min_age=min_age)
+            _, due = run("diff", due_dir)
+    for entry in chosen:
+        name, pin = pipeline_name(entry), pinned(entry)
+        n = newest.get(name, {})
+        d = due.get(name, {}) if min_age else (n if entry in live else {})
+        again = n.get("pinned", "")
+        rows.append(
+            {
+                "entry": entry,
+                "pinned": pin["core"],
+                "newest": n.get("version") if n.get("ok") else "",
+                "due": d.get("version") if d.get("ok") else "",
+                "error": "" if n.get("ok") else (n.get("error") or "no answer"),
+                "moved": bool(again) and again != pin["checksum"],
+                "waits": "",
+            }
+        )
+    by_name = {pipeline_name(r["entry"]): r for r in rows}
+    for group in lockstep(chosen):
+        members = [by_name[pipeline_name(e)] for e in group]
+        if len({m["due"] or m["pinned"] for m in members}) > 1:
+            said = ", ".join(f"{m['entry']['name']} {m['due'] or m['pinned']}" for m in members)
+            for m in members:
+                m["due"], m["waits"] = "", f"one release, not at one version yet ({said})"
+    return rows
+
+
+def is_due(row: dict) -> bool:
+    return bool(row["due"]) and row["due"] != row["pinned"]
+
+
+# ── What follows from a moved pin ──────────────────────────────────────────
+
+
+def image_jobs() -> list[tuple[str, list[pathlib.Path]]]:
+    """Per image CI builds: its version file, and the charts packaged in the
+    same job with that image's tag."""
+    out = []
+    for workflow in sorted((REPO / ".github" / "workflows").glob("*.y*ml")):
+        jobs = (yaml.safe_load(workflow.read_text()) or {}).get("jobs") or {}
+        for job in jobs.values():
+            matrix = (job.get("strategy") or {}).get("matrix") or {}
+            combos = [{}]
+            for key, values in matrix.items():
+                if isinstance(values, list):
+                    combos = [{**c, key: v} for c in combos for v in values]
+            for combo in combos:
+
+                def expand(text: str, combo: dict = combo) -> str:
+                    return re.sub(
+                        r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}", lambda m: str(combo.get(m.group(1), "")), text
+                    )
+
+                steps = job.get("steps") or []
+                charts = [
+                    REPO / expand(str((s.get("with") or {})["dir"]))
+                    for s in steps
+                    if s.get("uses") == "./.github/actions/chart" and (s.get("with") or {}).get("pin-image-tag")
+                ]
+                for s in steps:
+                    versions = expand(str((s.get("with") or {}).get("versions") or ""))
+                    if s.get("uses") == "./.github/actions/image" and versions:
+                        out.append((versions, charts))
+    return out
+
+
+def next_image_tag(tag: str, moved: list[tuple[str, str]]) -> str:
+    """IMAGE_TAG after pins of its version file moved, as (old, new) versions.
+    The tag starts with the version of the app the image is of: when that
+    moved, the tag takes the new version and its build counter starts over;
+    when something else in the image moved, the counter goes up."""
+    parts = TAG.match(tag)
+    if not parts:
+        return tag
+    suffix = parts.group("suffix")
+    counter = re.search(r"\d+$", suffix)
+    for old, new in moved:
+        if old == parts.group("core") and new != old:
+            return parts.group("prefix") + new + (suffix[: counter.start()] + "1" if counter else suffix)
+    if counter:
+        return parts.group("prefix") + parts.group("core") + suffix[: counter.start()] + str(int(counter.group()) + 1)
+    return f"{tag}-1"
+
+
+def bump_chart(chart: pathlib.Path) -> str:
+    file = chart / "Chart.yaml"
+    text = file.read_text()
+    found = re.search(r"(?m)^version:\s*[\"']?(\d+)\.(\d+)\.(\d+)[\"']?\s*$", text)
+    if not found:
+        raise SystemExit(f"{file}: no version to raise")
+    new = f"{found.group(1)}.{found.group(2)}.{int(found.group(3)) + 1}"
+    file.write_text(text[: found.start()] + f"version: {new}" + text[found.end() :])
+    return new
+
+
+def bump_profile(path: pathlib.Path) -> str:
+    """The next development number of a profile whose bundle changed:
+    0.5.4 and 0.5.4-dev both become 0.5.5-dev (docs/releasing.md)."""
+    text = path.read_text()
+    found = re.search(r'(?m)^  version: "(\d+)\.(\d+)\.(\d+)(?:-dev)?"$', text)
+    if not found:
+        raise SystemExit(f"{path}: no spec.version to raise")
+    new = f"{found.group(1)}.{found.group(2)}.{int(found.group(3)) + 1}-dev"
+    path.write_text(text[: found.start()] + f'  version: "{new}"' + text[found.end() :])
+    return new
+
+
+def follow_copies(entry: dict, was: dict, now: dict) -> bool:
+    """A profile that runs the image a chart pins in a Job of its own names it
+    again, as repository:tag@digest: that copy moves with the pin. Comments
+    stay as they are."""
+    if entry["source"] != "oci" or (was["tag"], was["checksum"]) == (now["tag"], now["checksum"]):
+        return False
+    path = entry["path"]
+    old = re.compile(copy_of(entry["repository"]))
+    new = f"{entry['repository']}:{now['tag']}@{now['checksum']}"
+    lines = path.read_text().split("\n")
+    changed = [
+        line
+        if line.lstrip().startswith("#") or f"{entry['repository']}:{was['tag']}" not in line
+        else old.sub(new, line)
+        for line in lines
+    ]
+    if changed == lines:
+        return False
+    path.write_text("\n".join(changed))
+    return True
+
+
+def follow(before: dict[str, dict], chosen: list[dict]) -> list[str]:
+    """After updatecli moved pins: IMAGE_TAG of every image whose version
+    file changed, the patch version of every chart that carries a changed
+    image or changed values, and a profile's own copies of a moved image,
+    with its spec.version. Returns what it did, for the log."""
+    moved: dict[str, list[tuple[str, str]]] = {}
+    profiles: set[pathlib.Path] = set()
+    for entry in chosen:
+        was, now = before[pipeline_name(entry)], pinned(entry)
+        if (was["raw"], was["checksum"]) != (now["raw"], now["checksum"]):
+            moved.setdefault(entry["versionFile"], []).append((was["core"], now["core"]))
+            if follow_copies(entry, was, now):
+                profiles.add(entry["path"])
+    done, charts = [], set()
+    for path in sorted(profiles):
+        done.append(f"{path.relative_to(REPO)}: the Jobs' image follows; spec.version {bump_profile(path)}")
+    jobs = image_jobs()
+    for file, moves in sorted(moved.items()):
+        path = REPO / file
+        if path.suffix == ".env":
+            tag = read_pin(path, "IMAGE_TAG")
+            if tag:
+                new = next_image_tag(tag, moves)
+                write_env(path, "IMAGE_TAG", new)
+                done.append(f"{file}: IMAGE_TAG {tag} -> {new}")
+            charts.update(c for versions, beside in jobs if versions == file for c in beside)
+        else:
+            charts.update(p for p in path.parents if (p / "Chart.yaml").is_file() and p != REPO)
+    for chart in sorted(charts):
+        done.append(f"{(chart / 'Chart.yaml').relative_to(REPO)}: version {bump_chart(chart)}")
+    return done
+
+
+# ── Report ─────────────────────────────────────────────────────────────────
+
+
+def source_link(entry: dict, version: str = "") -> str:
+    if entry["source"].startswith("github-"):
+        base = f"https://github.com/{entry['repository']}"
+        if not version:
+            return f"[{entry['repository']}]({base})"
+        page = "releases/tag" if entry["source"] == "github-releases" else "tree"
+        return f"[{version}]({base}/{page}/v{version})"
+    return version or f"`{entry['repository']}`"
+
+
+# The products endoflife.date lists, by the repository an entry names. An entry
+# whose repository is not here gets no date.
+END_OF_LIFE = {
+    "docker.io/library/nextcloud": "nextcloud",
+    "docker.io/roundcube/roundcubemail": "roundcube",
+    "docker.io/valkey/valkey": "valkey",
+}
+
+
+def end_of_life(entry: dict, version: str, cache: dict[str, list]) -> str:
+    """What endoflife.date says of the release line a version is of: when it
+    ends, or that it has ended. Empty when the product or the line is not
+    listed, or the service does not answer: a report is written either way."""
+    product = END_OF_LIFE.get(entry["repository"])
+    if not product or not version:
+        return ""
+    if product not in cache:
+        try:
+            with fetch(f"https://endoflife.date/api/v1/products/{product}") as answer:
+                cache[product] = json.load(answer)["result"]["releases"]
+        except (OSError, ValueError, KeyError):
+            cache[product] = []
+    lines = [r for r in cache[product] if version == r["name"] or version.startswith(r["name"] + ".")]
+    if not lines:
+        return ""
+    line = max(lines, key=lambda r: len(r["name"]))
+    if line.get("isEol"):
+        return f"**{line['name']} is past its end of life**" + (f" ({line['eolFrom']})" if line.get("eolFrom") else "")
+    return f"{line['name']} ends {line['eolFrom']}" if line.get("eolFrom") else ""
+
+
+def dashboard(rows: list[dict], min_age: str) -> str:
+    ends: dict[str, list] = {}
+    lines = [
+        "What the catalog pins, against what upstream has released. Written by "
+        "`scripts/upstream.py report` (`.github/workflows/upstream.yaml`); edits here are overwritten.",
+        "",
+        f"A release is due once it is {min_age} old. Due updates go into the monthly pull request "
+        "(label `upstream-update`); a person can start one at any time from the Actions tab or with "
+        "`gh workflow run upstream.yaml -f mode=pull-request`. Where a release line ends is "
+        "[endoflife.date](https://endoflife.date)'s, for the products it lists.",
+        "",
+        "| App | Source | Pinned | Newest | Due | Status | Maintainer |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in sorted(rows, key=lambda r: (r["entry"]["family"], r["entry"]["name"])):
+        e = r["entry"]
+        if r["error"]:
+            status = f"not read: {r['error'][:80]}"
+        elif e.get("hold"):
+            status = f"held: {e['hold']['reason']}"
+        elif r["waits"]:
+            status = f"waits: {r['waits']}"
+        elif r["newest"] == r["pinned"]:
+            status = "current"
+        elif is_due(r):
+            status = "update due" + (" (breaking)" if breaking(e, r["pinned"], r["due"]) else "")
+        else:
+            status = "newer, not due yet"
+        if e.get("series"):
+            status += f"; follows {e['series']}"
+        if ended := end_of_life(e, r["pinned"], ends):
+            status += f"; {ended}"
+        if r["moved"]:
+            status += f"; **upstream moved {r['pinned']}**: its {e['checksum']} is no longer the pinned one"
+        newest = source_link(e, r["newest"]) if r["newest"] else "?"
+        due = r["due"] if is_due(r) else "—"
+        lines.append(
+            f"| {e['family']} | {e['name']}, {source_link(e)} | {r['pinned']} | {newest} | {due} | {status} "
+            f"| {e['maintainer']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def write_issue(text: str) -> None:
+    found = subprocess.run(
+        [
+            "gh",
+            "issue",
+            "list",
+            "--label",
+            LABEL,
+            "--state",
+            "open",
+            "--search",
+            f'"{ISSUE_TITLE}" in:title',
+            "--json",
+            "number,title",
+        ],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    issues = [i for i in json.loads(found.stdout) if i["title"] == ISSUE_TITLE]
+    if issues:
+        subprocess.run(["gh", "issue", "edit", str(issues[0]["number"]), "--body", text], cwd=REPO, check=True)
+    else:
+        subprocess.run(
+            ["gh", "issue", "create", "--title", ISSUE_TITLE, "--label", LABEL, "--body", text], cwd=REPO, check=True
+        )
+
+
+# ── Apply and pull request ─────────────────────────────────────────────────
+
+
+def apply(chosen: list[dict], min_age: str | None) -> tuple[list[dict], list[str]]:
+    """Writes every due update into the working tree. Returns the rows that
+    were due and what followed from them."""
+    live = [e for e in chosen if not e.get("hold")]
+    rows = [r for r in survey(live, min_age) if is_due(r)]
+    if not rows:
+        return [], []
+    due = [r["entry"] for r in rows]
+    before = {pipeline_name(e): pinned(e) for e in due}
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp)
+        render(due, out, exact={pipeline_name(r["entry"]): r["due"] for r in rows}, write=True)
+        code, _ = run("apply", out)
+    if code:
+        raise SystemExit(f"updatecli apply ended with {code}; the working tree may hold part of the updates")
+    return rows, follow(before, due)
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=REPO, check=True, capture_output=True, text=True).stdout
+
+
+def pull_request(rows: list[dict], followed: list[str]) -> None:
+    broken = [r for r in rows if breaking(r["entry"], r["pinned"], r["due"])]
+    names = ", ".join(dict.fromkeys(f"{r['entry']['family']} {r['due']}" for r in broken))
+    title = "Upstream updates" + (f" (breaking: {names})" if broken else "")
+    body = [
+        "Upstream releases that are due, from each profile's `spec.upstream` (`scripts/upstream.py`).",
+        "",
+        "| App | Source | From | To |",
+        "|---|---|---|---|",
+    ]
+    for r in rows:
+        e = r["entry"]
+        mark = " **breaking**" if r in broken else ""
+        body.append(f"| {e['family']} | {e['name']} | {r['pinned']} | {source_link(e, r['due'])}{mark} |")
+    body += [
+        "",
+        "Each version comes with its checksum, read from upstream when this was written. What follows from them:",
+        "",
+        *[f"- {line}" for line in followed],
+        "",
+        "A profile on develop still pins its released chart; it is pointed at the new one as any chart change "
+        "is (docs/releasing.md).",
+        "",
+        "Review: read the release notes of every breaking update, and check the app in a develop cluster.",
+    ]
+    changed = [line[3:] for line in git("status", "--porcelain").splitlines()]
+    git("switch", "-C", BRANCH)
+    git("add", "--", *changed)
+    git(
+        "-c",
+        "user.name=github-actions[bot]",
+        "-c",
+        "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+        "commit",
+        "-m",
+        "chore(upstream): update to upstream releases",
+    )
+    git("push", "--force", "origin", BRANCH)
+    text = "\n".join(body)
+    listed = subprocess.run(
+        ["gh", "pr", "list", "--head", BRANCH, "--state", "open", "--json", "number"],
+        cwd=REPO,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    numbers = [str(p["number"]) for p in json.loads(listed.stdout)]
+    if numbers:
+        subprocess.run(["gh", "pr", "edit", numbers[0], "--title", title, "--body", text], cwd=REPO, check=True)
+    else:
+        subprocess.run(
+            [
+                "gh",
+                "pr",
+                "create",
+                "--base",
+                "develop",
+                "--head",
+                BRANCH,
+                "--label",
+                LABEL,
+                "--title",
+                title,
+                "--body",
+                text,
+            ],
+            cwd=REPO,
+            check=True,
+        )
+    # A pull request opened with a workflow's token starts no workflow of its
+    # own (GitHub's rule against loops): Apps CI is started on the branch, so
+    # its checks land on the head the pull request shows.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        subprocess.run(["gh", "workflow", "run", "apps-ci.yaml", "--ref", BRANCH], cwd=REPO, check=True)
+        print(f"Apps CI started on {BRANCH}")
+
+
+def main() -> int:
+    global REPO
+    if len(sys.argv) > 1 and sys.argv[1] == "verify":
+        print(verify(*sys.argv[2:6]))
+        return 0
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("mode", choices=["check", "report", "apply", "pull-request"])
+    ap.add_argument("--apps", default="", help="comma-separated profile families")
+    ap.add_argument("--min-age", default="7d", help="how old a release must be to be due (updatecli age)")
+    ap.add_argument("--any-age", action="store_true", help="a release is due as soon as it is out")
+    ap.add_argument("--issue", action="store_true", help="report: write the dashboard issue instead of printing")
+    ap.add_argument("--root", default=str(REPO), help="the catalog's checkout")
+    args = ap.parse_args()
+    REPO = pathlib.Path(args.root).resolve()
+    apps = {a.strip() for a in args.apps.split(",") if a.strip()} or None
+    chosen = entries(apps)
+
+    errors = [p for e in chosen for p in problems(e)]
+    if apps and not chosen:
+        errors.append(f"no profile of {sorted(apps)} declares spec.upstream")
+    if errors:
+        print("spec.upstream errors:\n", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+    if args.mode == "check":
+        profiles = len({e["profile"] for e in chosen})
+        print(f"spec.upstream: {len(chosen)} source(s) in {profiles} profile(s), each one this script can follow")
+        return 0
+    min_age = None if args.any_age else args.min_age
+    if args.mode == "report":
+        text = dashboard(survey(chosen, min_age), args.min_age)
+        if args.issue:
+            write_issue(text)
+        else:
+            print(text)
+        return 0
+    if args.mode == "pull-request" and git("status", "--porcelain").strip():
+        sys.exit("pull-request starts from a clean working tree")
+    rows, followed = apply(chosen, min_age)
+    if not rows:
+        print("nothing is due")
+        return 0
+    for line in followed:
+        print(line)
+    if args.mode == "pull-request":
+        pull_request(rows, followed)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

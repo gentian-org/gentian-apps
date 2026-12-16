@@ -18,7 +18,9 @@
 
 ARG ROUNDCUBE_IMAGE
 
-FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS plugins
+# The build is the same files on every platform, so this stage runs on the
+# builder's own and needs no emulation for another.
+FROM --platform=$BUILDPLATFORM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS plugins
 ARG CARDDAV_VERSION
 ARG CARDDAV_SHA256
 RUN apt-get update \

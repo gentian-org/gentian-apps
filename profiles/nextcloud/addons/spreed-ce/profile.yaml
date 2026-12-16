@@ -18,7 +18,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.1"
+  version: "0.5.3"
   requires:
     # The oldest platform version line this build runs on (docs/profile-bundles.md).
     platform: ">=0.5"
@@ -28,6 +28,20 @@ spec:
       # secret arrive in turn-credentials-nextcloud-base-ce, which the base
       # mounts and wires into Talk while this addon is selected.
       turn: {}
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum. It follows
+  # one major: a new major of an app is made for a newer Nextcloud.
+  upstream:
+    - name: nextcloud-spreed
+      source: github-releases
+      repository: nextcloud-releases/spreed
+      asset: spreed-v{version}.tar.gz
+      versionFile: images/nextcloud/versions.env
+      key: SPREED_VERSION
+      series: 23.x
+      checksum: sha256-of-asset
+      checksumKey: SPREED_SHA256
+      maintainer: brandli
   package:
     addon:
       id: spreed

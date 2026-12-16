@@ -11,22 +11,18 @@ source "${ROOT}/versions.env"
 
 REGISTRY="${REGISTRY:-ghcr.io}"
 
+# Every key of versions.env, as a build argument: what CI's image action does.
+BUILD_ARGS=()
+while IFS= read -r pair; do
+  BUILD_ARGS+=(--build-arg "${pair}")
+done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "${ROOT}/versions.env")
+
 build_image() {
   local image="${REGISTRY}/gentian-org/nextcloud:${IMAGE_TAG}"
 
   echo "Building [${image}]..."
   docker build \
-    --build-arg "NEXTCLOUD_VERSION=${NEXTCLOUD_VERSION}" \
-    --build-arg "USER_OIDC_VERSION=${USER_OIDC_VERSION}" \
-    --build-arg "RICHDOCUMENTS_VERSION=${RICHDOCUMENTS_VERSION}" \
-    --build-arg "FORMS_VERSION=${FORMS_VERSION}" \
-    --build-arg "MAIL_VERSION=${MAIL_VERSION}" \
-    --build-arg "CALENDAR_VERSION=${CALENDAR_VERSION}" \
-    --build-arg "CONTACTS_VERSION=${CONTACTS_VERSION}" \
-    --build-arg "TASKS_VERSION=${TASKS_VERSION}" \
-    --build-arg "DECK_VERSION=${DECK_VERSION}" \
-    --build-arg "COLLECTIVES_VERSION=${COLLECTIVES_VERSION}" \
-    --build-arg "SPREED_VERSION=${SPREED_VERSION}" \
+    "${BUILD_ARGS[@]}" \
     -t "${image}" \
     "${ROOT}"
 

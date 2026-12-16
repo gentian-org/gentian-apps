@@ -26,29 +26,43 @@
 #
 # user_oidc stays in apps/ and stays enabled: it is platform SSO, not optional.
 #
-# Build args must match versions.env. See BUNDLE.md beside this file.
+# Every key of versions.env is passed as a build argument (CI's image action,
+# or build.sh locally), and no ARG here has a default: a version is written
+# in versions.env and nowhere else.
+# See BUNDLE.md beside this file.
 
-ARG NEXTCLOUD_VERSION=33.0.10-apache
+ARG NEXTCLOUD_VERSION
+ARG NEXTCLOUD_DIGEST
 
-FROM docker.io/library/nextcloud:${NEXTCLOUD_VERSION} AS base
+FROM docker.io/library/nextcloud:${NEXTCLOUD_VERSION}@${NEXTCLOUD_DIGEST} AS base
 
 USER root
 
 COPY patches /tmp/patches
 
 # Platform SSO — always present, always enabled.
-ARG USER_OIDC_VERSION=8.11.0
+ARG USER_OIDC_VERSION
+ARG USER_OIDC_SHA256
 
 # Optional apps, staged disabled. Selected per tenant via spec.apps[].addons.
-ARG RICHDOCUMENTS_VERSION=10.3.2
-ARG FORMS_VERSION=5.4.1
-ARG MAIL_VERSION=5.10.5
-ARG CALENDAR_VERSION=6.5.0
-ARG CONTACTS_VERSION=8.7.2
-ARG TASKS_VERSION=0.18.1
-ARG DECK_VERSION=1.17.4
-ARG COLLECTIVES_VERSION=4.7.1
-ARG SPREED_VERSION=23.0.8
+ARG RICHDOCUMENTS_VERSION
+ARG RICHDOCUMENTS_SHA256
+ARG FORMS_VERSION
+ARG FORMS_SHA256
+ARG MAIL_VERSION
+ARG MAIL_SHA256
+ARG CALENDAR_VERSION
+ARG CALENDAR_SHA256
+ARG CONTACTS_VERSION
+ARG CONTACTS_SHA256
+ARG TASKS_VERSION
+ARG TASKS_SHA256
+ARG DECK_VERSION
+ARG DECK_SHA256
+ARG COLLECTIVES_VERSION
+ARG COLLECTIVES_SHA256
+ARG SPREED_VERSION
+ARG SPREED_SHA256
 
 RUN set -eux; \
     apt-get update; \
@@ -58,26 +72,30 @@ RUN set -eux; \
     # --- platform SSO: enabled, so it belongs in apps/ ---------------------- \
     curl -fsSL -o /tmp/user_oidc.tar.gz \
       "https://github.com/nextcloud-releases/user_oidc/releases/download/v${USER_OIDC_VERSION}/user_oidc-v${USER_OIDC_VERSION}.tar.gz"; \
+    echo "${USER_OIDC_SHA256}  /tmp/user_oidc.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/user_oidc.tar.gz -C /usr/src/nextcloud/apps/; \
     chown -R www-data:www-data /usr/src/nextcloud/apps/user_oidc; \
     \
     # --- optional apps: staged outside the synced tree, left disabled ------- \
+    # Each tarball must be the one whose SHA-256 versions.env pins beside its \
+    # version: a release replaced upstream fails the build. \
     mkdir -p /usr/src/gentian-addons; \
     fetch_addon() { \
-      url="$1"; \
+      url="$1"; sha256="$2"; \
       curl -fsSL -o /tmp/addon.tar.gz "$url"; \
+      echo "${sha256}  /tmp/addon.tar.gz" | sha256sum -c -; \
       tar -xzf /tmp/addon.tar.gz -C /usr/src/gentian-addons/; \
       rm -f /tmp/addon.tar.gz; \
     }; \
-    fetch_addon "https://github.com/nextcloud-releases/richdocuments/releases/download/v${RICHDOCUMENTS_VERSION}/richdocuments-v${RICHDOCUMENTS_VERSION}.tar.gz"; \
-    fetch_addon "https://github.com/nextcloud-releases/forms/releases/download/v${FORMS_VERSION}/forms-v${FORMS_VERSION}.tar.gz"; \
-    fetch_addon "https://github.com/nextcloud-releases/mail/releases/download/v${MAIL_VERSION}/mail-v${MAIL_VERSION}.tar.gz"; \
-    fetch_addon "https://github.com/nextcloud-releases/calendar/releases/download/v${CALENDAR_VERSION}/calendar-v${CALENDAR_VERSION}.tar.gz"; \
-    fetch_addon "https://github.com/nextcloud-releases/contacts/releases/download/v${CONTACTS_VERSION}/contacts-v${CONTACTS_VERSION}.tar.gz"; \
-    fetch_addon "https://github.com/nextcloud/tasks/releases/download/v${TASKS_VERSION}/tasks.tar.gz"; \
-    fetch_addon "https://github.com/nextcloud-releases/deck/releases/download/v${DECK_VERSION}/deck-v${DECK_VERSION}.tar.gz"; \
-    fetch_addon "https://github.com/nextcloud/collectives/releases/download/v${COLLECTIVES_VERSION}/collectives-${COLLECTIVES_VERSION}.tar.gz"; \
-    fetch_addon "https://github.com/nextcloud-releases/spreed/releases/download/v${SPREED_VERSION}/spreed-v${SPREED_VERSION}.tar.gz"; \
+    fetch_addon "https://github.com/nextcloud-releases/richdocuments/releases/download/v${RICHDOCUMENTS_VERSION}/richdocuments-v${RICHDOCUMENTS_VERSION}.tar.gz" "${RICHDOCUMENTS_SHA256}"; \
+    fetch_addon "https://github.com/nextcloud-releases/forms/releases/download/v${FORMS_VERSION}/forms-v${FORMS_VERSION}.tar.gz" "${FORMS_SHA256}"; \
+    fetch_addon "https://github.com/nextcloud-releases/mail/releases/download/v${MAIL_VERSION}/mail-v${MAIL_VERSION}.tar.gz" "${MAIL_SHA256}"; \
+    fetch_addon "https://github.com/nextcloud-releases/calendar/releases/download/v${CALENDAR_VERSION}/calendar-v${CALENDAR_VERSION}.tar.gz" "${CALENDAR_SHA256}"; \
+    fetch_addon "https://github.com/nextcloud-releases/contacts/releases/download/v${CONTACTS_VERSION}/contacts-v${CONTACTS_VERSION}.tar.gz" "${CONTACTS_SHA256}"; \
+    fetch_addon "https://github.com/nextcloud/tasks/releases/download/v${TASKS_VERSION}/tasks.tar.gz" "${TASKS_SHA256}"; \
+    fetch_addon "https://github.com/nextcloud-releases/deck/releases/download/v${DECK_VERSION}/deck-v${DECK_VERSION}.tar.gz" "${DECK_SHA256}"; \
+    fetch_addon "https://github.com/nextcloud/collectives/releases/download/v${COLLECTIVES_VERSION}/collectives-${COLLECTIVES_VERSION}.tar.gz" "${COLLECTIVES_SHA256}"; \
+    fetch_addon "https://github.com/nextcloud-releases/spreed/releases/download/v${SPREED_VERSION}/spreed-v${SPREED_VERSION}.tar.gz" "${SPREED_SHA256}"; \
     rm -f /tmp/*.tar.gz; \
     \
     # --- our patches on staged apps, patches/<app>/*.patch ------------------ \

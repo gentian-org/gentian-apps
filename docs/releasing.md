@@ -15,16 +15,13 @@ catalog build, chart lint and packaging, image builds. What differs is what is p
 
 | | `main` | `develop` | any other branch, any pull request |
 |---|---|---|---|
-| Image | under the names the build states — its version, `latest`, the commit sha | `develop-<sha7>` only | built, not pushed |
+| Image | `IMAGE_TAG` from its `images/<dir>/versions.env`, and the commit sha | `develop-<sha7>` only | built, not pushed |
 | Chart | the version in `Chart.yaml` | `<version>-develop.<sha7>`, immutable, and `<version>-develop`, moving, its `appVersion` naming the immutable one | packaged or linted, not pushed |
 | Catalog | `https://gentian-org.github.io/gentian-apps/` | `https://gentian-org.github.io/gentian-apps/develop/` | built and checked, not published |
 
 `<sha7>` is the first seven characters of the commit. A develop name can never be a release's
 name, so a build of `develop` cannot overwrite anything a released catalog pins. The naming is
 [gentian-ui](https://github.com/gentian-org/gentian-ui)'s.
-
-A chart from `develop` whose only image is built here (the git-modules sidecar) names
-that commit's `develop-<sha7>` image instead of the tag in its `values.yaml`.
 
 The sign-in sidecar (`images/gentian-sidecar-sso-saml`) has no chart: the platform runs it, and
 names the build it runs. gentian-os is pointed at a new build of it the same way a profile is
@@ -45,12 +42,104 @@ both: on `develop` the develop build must be in the registry, and with `--releas
 request into `main`, or `main`) only `IMAGE_TAG` is accepted. The end-to-end runs use the image
 the tree builds, whatever the profile names.
 
+On `develop` a profile may also still name the `IMAGE_TAG` of the last release, as `main`'s
+`versions.env` states it, the way it still names a released chart. An update of what an image
+is built from moves `IMAGE_TAG` before any build of it exists; develop clusters run the released
+image until the profile is pointed at the develop build, and `--released` holds the release to
+the new `IMAGE_TAG`.
+
 **A profile's version moves with its bundle, and a release carries no development number.** This
 is the next-dev model (gentian-os `docs/guides/deployment.md` §5.5): on `develop` a build's
 `spec.version` carries a `-dev` suffix, `0.5.1-dev`, and is bumped whenever the published bundle
 changes; the release from `main` sets the bare number. CI holds both:
 `scripts/validate-profile-versions.py` compares the bundles with the base branch, and on `main`
 refuses `-dev` versions and `-develop.<sha7>` charts alike.
+
+## Where a version is written
+
+Once, in the image's `images/<dir>/versions.env`:
+- Every key there is passed to the build as a build argument, and the Dockerfile gives its
+  `ARG`s no default.
+- `IMAGE_TAG` is the tag a release publishes.
+- A chart packaged beside its image (the Crafting Apps, MailCraft, VectorCraft, Super
+  Productivity, Roundcube, Uno Calculator, the git-modules sidecar) names no tag in
+  `values.yaml` and no `appVersion` in `Chart.yaml`. CI writes both when it packages the
+  chart: `IMAGE_TAG` in a release, and on `develop` that commit's `develop-<sha7>`.
+- A profile that names an image built here names it by tag, and
+  `scripts/validate-image-tags.py` holds that tag to `IMAGE_TAG` (see above). The same script
+  refuses an image built without a `versions.env`, and a chart that states its own tag or
+  `appVersion`.
+
+So an upstream update changes the `versions.env` and, where a profile names the image, that
+profile's tag.
+
+## Upstream updates
+
+A profile's `spec.upstream` says where each of its sources is released, where the version is
+pinned and how a release is verified. `scripts/upstream.py` reads it and runs
+[updatecli](https://www.updatecli.io) with it, from `.github/workflows/upstream.yaml`:
+
+| When | What |
+|---|---|
+| every day | The dashboard issue **Upstream** (label `upstream-update`): per source, the version pinned, the newest release, the newest one that is due, whether it is held, whether upstream moved the pinned tag, and when the pinned release line ends, for the products [endoflife.date](https://endoflife.date) lists (`END_OF_LIFE` in the script names them). |
+| the 1st of every month | One pull request into `develop`, from the branch `upstream/updates`, with every update that is due. A release is due once it is seven days old. |
+| by hand | Either of the two, now. |
+
+An entry is three independent answers, and the script has one piece per answer. A new app
+combines pieces that exist; a new channel adds one piece.
+
+| Answer | Field | Pieces |
+|---|---|---|
+| Where releases are listed | `source` | `github-releases`, `github-tags`, `oci` |
+| Where the catalog pins it | `versionFile`, `key` | a variable of an env file; a dotted path in a YAML file such as a chart's `values.yaml`. The value is a bare version (`0.18.1`), a tag (`8.1.11-alpine`) or an image reference (`repository:tag@sha256:…`). |
+| How a release is verified | `checksum`, `checksumKey` | `upstream-checksum-file` and `sha256-of-asset` for a release asset, `commit` for a tag, `digest` for an image |
+
+An image tag keeps its flavor: a pin of `1.7.7-apache-nonroot` follows only tags that end in
+`-apache-nonroot`, and `v20.1.0` only tags that start with `v`.
+
+The pull request sets, per source, the version and its checksum, read from upstream. From
+those it derives:
+- `IMAGE_TAG` of the image the version file builds. It starts with the version of the app the
+  image is of: when that moved, the tag takes the new version and its build counter starts
+  over (`1.7.7-2` → `1.7.8-1`); when something else in the image moved, the counter goes up
+  (`1.7.7-1` → `1.7.7-2`).
+- the patch version of every chart that is packaged beside a changed image or whose values
+  changed.
+- a profile's own copy of a moved upstream image, such as a Job that runs the app's image, and
+  then the profile's `spec.version`. `upstream.py check` refuses a copy that is not the pin, tag
+  and digest.
+
+Sources that are one release seen twice move together or not at all: the tag an image is
+built from and the upstream image it is put on, for instance. They are the entries of one
+version file whose version `IMAGE_TAG` starts with.
+
+An update that breaks by the source's `scheme` is named in the title: a new major, and with
+`semver-0` also a new 0.x minor. A source with a `hold` is reported with its reason and never
+updated. The workflow starts Apps CI on the pull request's branch, since a pull request it opens
+starts no workflow itself. A profile on `develop` keeps pinning its released chart and the
+released `IMAGE_TAG`; it moves to the new ones as for any chart or image change (above).
+
+The dashboard marks a source whose pinned tag upstream has moved: the checksum upstream
+gives for the pinned version is no longer the pinned one. For an image that is a rebuild of
+the same version; for a commit or an asset it means the release was replaced, and the build
+fails until a person has looked.
+
+To run it by hand, ahead of a release for instance, use **Actions → Upstream → Run workflow**,
+or:
+
+```bash
+gh workflow run upstream.yaml -f mode=pull-request                     # every app
+gh workflow run upstream.yaml -f mode=pull-request -f apps=wordcraft   # some apps
+gh workflow run upstream.yaml -f mode=report                           # the dashboard only
+```
+
+A pull request started by hand takes a release as soon as it is out: a person chose to run it.
+Locally, with updatecli on `PATH` and `GITHUB_TOKEN` set:
+
+```bash
+python3 scripts/upstream.py report                    # prints the dashboard
+python3 scripts/upstream.py apply --apps roundcube    # writes what is due into the working tree
+```
 
 ## Two catalogs, one site
 

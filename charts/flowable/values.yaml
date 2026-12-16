@@ -9,6 +9,9 @@ replicaCount: 1
 image:
   repository: docker.io/flowable/flowable-rest
   tag: "7.2.0"
+  # The digest of that tag, which the pod pulls by: a tag moved upstream
+  # changes nothing here.
+  digest: "sha256:bcb895b12a95c7a11c07daef9a66c7c7e021038963b0877ee1f01d43059694ee"
   pullPolicy: IfNotPresent
 
 # The tenant's PostgreSQL database, supplied by the platform

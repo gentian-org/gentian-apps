@@ -45,7 +45,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: paperless
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ required "image.tag: the tag images/paperless-ngx/versions.env states" .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}

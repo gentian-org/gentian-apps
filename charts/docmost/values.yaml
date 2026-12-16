@@ -9,6 +9,9 @@ image:
   # unmodified image — see profiles/docmost/docmost-ce/profile.yaml header.
   repository: docker.io/docmost/docmost
   tag: "0.95.0"
+  # The digest of that tag, which the pod pulls by: a tag moved upstream
+  # changes nothing here.
+  digest: "sha256:41c8d777cf23c74e78f94e676aec328b7d7856f48df5e573543dac68d371e37c"
   pullPolicy: IfNotPresent
 
 appUrl: ""

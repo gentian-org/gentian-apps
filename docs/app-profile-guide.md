@@ -332,6 +332,8 @@ image tag. On `develop`, that is the `<version>-develop.<sha7>` chart and the
 into `main`, the profile goes back to plain versions ([releasing.md](releasing.md)).
 CI checks that every chart and image a profile names exists where it says.
 
+**Say where it comes from upstream**, in `spec.upstream`: §4.8.
+
 ### 4.7 Which way in, which way out
 
 Declare the narrowest way that serves the need.
@@ -349,6 +351,146 @@ Declare the narrowest way that serves the need.
 
 The full table for catalog authors is in gentian-os
 [custom-catalogs.md](https://github.com/gentian-org/gentian-os/blob/develop/docs/guides/custom-catalogs.md).
+
+### 4.8 Say where it comes from upstream
+
+`spec.upstream` lists what the app is built or packaged from, one entry per thing that has
+its own releases: the app, each plugin or add-on put into its image, an image a chart runs
+beside it. `scripts/upstream.py` follows every entry: it reports what is behind and
+proposes each release, with its checksum, once it is a week old
+([releasing.md](releasing.md#upstream-updates)). Something pinned in this repository and
+named in no entry is followed by nobody.
+
+An entry gives three answers: where upstream lists its releases, where this repository
+pins the version, and how a release is verified.
+
+| Field | | What to write |
+|---|---|---|
+| `name` | required | What the source is called, unique in the profile: `wordcraft-web`, `nextcloud-calendar`, `valkey`. |
+| `source` | required | `github-releases`: the releases of a GitHub repository. `github-tags`: its tags, where the build clones a tag. `oci`: the tags of an image. |
+| `repository` | required | `owner/name` on GitHub; for `oci` the image with its registry, `docker.io/valkey/valkey`. |
+| `asset` | with an asset checksum | The file of the release the build downloads, with `{version}` where the version stands: `carddav-v{version}.tar.gz`. |
+| `versionFile` | required | The file the version is pinned in, from the repository's root: `images/<dir>/versions.env`, or a chart's `values.yaml`. |
+| `key` | required | Where in that file: the variable of an env file (`CARDDAV_VERSION`), or a dotted path in YAML (`redis.image.tag`). |
+| `checksum` | required | How a release is verified: see the table below. |
+| `checksumKey` | with `upstream-checksum-file`, `sha256-of-asset`, `commit`; with `digest` when the digest has its own key | Where in `versionFile` the checksum is pinned. |
+| `series` | optional | Follow one line only: `8.x` takes every 8 release and reports 9; `0.20.x` takes patches of 0.20. |
+| `scheme` | optional | `semver` (the default): a new major breaks. `semver-0`: a new minor of 0.x breaks too. A breaking update is named in the pull request's title. |
+| `maintainer` | required | Who reviews an update of this source. |
+| `hold.reason` | optional | Stops updates until removed; new releases are still reported, with the reason. Say what has to happen first, with the issue. |
+
+Which `checksum` goes with which source and pin:
+
+| What the build uses | `source` | `checksum` | The pin |
+|---|---|---|---|
+| A release asset, and the release has a `SHA256SUMS` or `SHA256SUMS.txt` | `github-releases` | `upstream-checksum-file` | `key`: the bare version, `0.18.1`. `checksumKey`: the asset's SHA-256. |
+| A release asset without a checksum file | `github-releases` | `sha256-of-asset` | The same; the SHA-256 is computed from the asset. |
+| A clone of a tag | `github-tags` | `commit` | `key`: the bare version. `checksumKey`: the commit the tag names. |
+| An image, pinned as one reference | `oci` | `digest` | `key`: `repository:tag@sha256:…`. No `checksumKey`. |
+| An image, pinned as tag and digest | `oci` | `digest` | `key`: the tag, `8.1.11-alpine`. `checksumKey`: the digest, `sha256:…`. |
+
+A GitHub version is pinned bare, without the tag's `v`; an image is pinned by its tag as it
+is. What stands around the three numbers of an image tag is kept: a pin of
+`1.7.7-apache-nonroot` follows only tags that end in `-apache-nonroot`.
+
+**To add an entry:**
+
+1. **Pin first.** The version has one place (§4.6, [releasing.md](releasing.md#where-a-version-is-written)),
+   and its checksum stands beside it. A new pin in a `versions.env` is a new `ARG` in the
+   Dockerfile, and the build has to check the checksum: `ADD --checksum=sha256:${X_SHA256}`,
+   `sha256sum -c`, `test "$(git rev-parse HEAD)" = "${X_COMMIT}"`, or `FROM ${X_IMAGE}` with
+   the digest in the reference. A checksum the build does not check protects nothing.
+2. **Get the checksum** the way the update will, so that the pin and the entry agree:
+
+   ```bash
+   python3 scripts/upstream.py verify sha256-of-asset mstilkerich/rcmcarddav 5.1.5 'carddav-v{version}.tar.gz'
+   python3 scripts/upstream.py verify upstream-checksum-file storytold/wordcraft 0.18.1 'wordcraft-web-{version}.zip'
+   python3 scripts/upstream.py verify commit open-webui/open-webui 0.10.2
+   docker buildx imagetools inspect docker.io/valkey/valkey:8.1.11-alpine   # Digest: of the index
+   ```
+
+3. **Write the entry** into the profile the source belongs to: an add-on's into the add-on's
+   profile, everything else into the app's. Raise the profile's `spec.version`, on `develop` to the next number with `-dev`
+   ([releasing.md](releasing.md#what-ci-publishes-from-where)).
+4. **Check it.** `python3 scripts/upstream.py check` needs no network and is what CI runs. It
+   refuses an entry whose pin is missing, is not a version, or has no checksum beside it.
+   With updatecli on `PATH` and `GITHUB_TOKEN` set, `python3 scripts/upstream.py report --apps <family>`
+   shows what the entry finds upstream, and `apply --apps <family>` writes the update into
+   the working tree for a look at exactly what a pull request would change.
+
+One entry of each kind:
+
+```yaml
+  upstream:
+    # A release asset with the release's own checksum file.
+    - name: wordcraft-web
+      source: github-releases
+      repository: storytold/wordcraft
+      asset: wordcraft-web-{version}.zip
+      versionFile: images/wordcraft/versions.env
+      key: CRAFT_VERSION
+      scheme: semver-0
+      checksum: upstream-checksum-file
+      checksumKey: CRAFT_WEB_SHA256
+      maintainer: brandli
+    # A release asset hashed here; one major only.
+    - name: nextcloud-calendar
+      source: github-releases
+      repository: nextcloud-releases/calendar
+      asset: calendar-v{version}.tar.gz
+      versionFile: images/nextcloud/versions.env
+      key: CALENDAR_VERSION
+      series: 6.x
+      checksum: sha256-of-asset
+      checksumKey: CALENDAR_SHA256
+      maintainer: brandli
+    # A tag the build clones, pinned to its commit.
+    - name: open-webui-source
+      source: github-tags
+      repository: open-webui/open-webui
+      versionFile: images/open-webui/versions.env
+      key: OPEN_WEBUI_VERSION
+      scheme: semver-0
+      checksum: commit
+      checksumKey: OPEN_WEBUI_COMMIT
+      maintainer: brandli
+    # An image pinned as one reference, repository:tag@sha256:…
+    - name: roundcube
+      source: oci
+      repository: docker.io/roundcube/roundcubemail
+      versionFile: images/roundcube/versions.env
+      key: ROUNDCUBE_IMAGE
+      checksum: digest
+      maintainer: brandli
+    # An image in a chart's values, tag and digest apart.
+    - name: valkey
+      source: oci
+      repository: docker.io/valkey/valkey
+      versionFile: charts/docmost/values.yaml
+      key: redis.image.tag
+      series: 8.x
+      checksum: digest
+      checksumKey: redis.image.digest
+      maintainer: brandli
+      # hold: {reason: "8.2 changes the eviction default the worker relies on (#600)"}
+```
+
+**What an update does besides the pin**, so that the entry need not say it:
+- `IMAGE_TAG` in the same `versions.env` follows. Start it with the version of the app the
+  image is of (`1.7.7-1`, `33.0.10-gentian2`): the update then knows which entry is the app
+  and which are parts of it.
+- Two entries of one `versions.env` that are the same release (a source tag and the image
+  built from it) are moved together, or neither is.
+- The chart packaged beside the image, or the chart whose `values.yaml` holds the pin, gets
+  a new patch version.
+- A copy of an upstream image in the profile, for a Job that runs the app's image, moves with
+  the pin. Write it as the pin is, `repository:tag@sha256:…`; `check` refuses any other.
+- The profile keeps naming the released chart and the released `IMAGE_TAG` until someone
+  points it at the develop builds ([releasing.md](releasing.md#what-ci-publishes-from-where)).
+
+What an upstream project can publish to make its releases easy to follow is in
+[upstream-release-guide.md](upstream-release-guide.md). Every field of `spec.upstream` as the
+platform defines it is in gentian-os `docs/guides/custom-catalogs.md` §4.1.
 
 ## 5. Sign-in
 
@@ -891,6 +1033,7 @@ gentian-os [app-customization.md](https://github.com/gentian-org/gentian-os/blob
 | `validate-profile-versions.py` | a changed bundle with an unchanged `spec.version`; a `-dev` version or develop chart on `main` |
 | `validate-platform-schema.py` | a profile that does not fit the CRD of every line from `requires.platform` up |
 | `validate-chart-refs.py`, `validate-image-tags.py` | a chart or image that does not exist where the profile says; a `develop-<sha7>` image on `main` |
+| `sync-architectures.py --check` | `scripts/data/architectures.yaml` out of date: the CPU architectures an app's rendered images have, which the catalog index states and a cluster refuses an app by. After changing an app's images or charts, run `python3 scripts/sync-architectures.py` and commit the file |
 | `validate-pull-secrets.py` | a chart that renders the pull secrets it is given as plain names in a pod's `imagePullSecrets`; a chart that writes the list as it is needs `gentianos.io/standard-image-pull-secrets: "true"` on the profile |
 | `validate-profile-tiles.py` | a `logo` that is not the 128x128 PNG of its `image` |
 | `validate-ingress-annotations.py` | an entry annotation other than the two that exist |
@@ -917,6 +1060,9 @@ Before opening a pull request:
       `requires.platform` set
 - [ ] The chart is referenced by coordinate and exists; develop builds are
       pinned by `-develop.<sha7>` and `develop-<sha7>`
+- [ ] Everything pinned for the app has an entry in `spec.upstream`, its
+      checksum is pinned beside the version and checked by the build, and
+      `python3 scripts/upstream.py check` passes (§4.8)
 - [ ] `fullnameOverride` equals `metadata.name` and every `backend.service`;
       the chart's `ingress` is off; a Reloader annotation is set; every pod
       template takes `podLabels`

@@ -10,12 +10,17 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test, before, after } = require('node:test');
+const YAML = require('yaml');
 const { Browser, frontDoor, keycloak } = require('./lib/browser');
 const setup = require('./lib/setup');
-const { signInOf, postInstallOf } = require('./lib/profile');
+const { signInOf, postInstallOf, REPO } = require('./lib/profile');
 const { refusedSignOuts } = require('./lib/signout');
 
-const IMAGE = 'docker.io/docmost/docmost:0.95.0';
+// The image the chart runs, as its values pin it: tag and digest.
+const IMAGE = (() => {
+    const { image } = YAML.parse(fs.readFileSync(path.join(REPO, 'charts/docmost/values.yaml'), 'utf8'));
+    return `${image.repository}:${image.tag}${image.digest ? `@${image.digest}` : ''}`;
+})();
 const HOST = 'docmost.acme.e2e.test';
 const REALM = 'acme';
 // The profile's own handler and lists: what is sent to the sign-in, what is

@@ -25,12 +25,17 @@ Where a profile names images:
 
 What is checked:
 
+  one place for a version     every image CI builds is built from an
+      images/<dir>/versions.env with IMAGE_TAG, every versions.env is built
+      from, and a chart packaged beside its image (pin-image-tag) names no tag
+      and no appVersion of its own: CI writes both from the versions.env.
+
   ghcr.io/gentian-org/<name>   CI must build <name> (a ref in
       .github/workflows/apps-ci.yaml). If images/<name>/versions.env pins an
       IMAGE_TAG, the tag must be it -- or, on develop, a develop-<sha7> build
-      -- and on develop the registry must hold it: IMAGE_TAG is there only
-      once a release has published it. Otherwise the registry must hold the
-      tag.
+      or the IMAGE_TAG of the last release (main's versions.env) -- and on
+      develop the registry must hold it: IMAGE_TAG is there only once a
+      release has published it. Otherwise the registry must hold the tag.
 
 A build of develop publishes an image only as develop-<sha7>; its IMAGE_TAG is
 published by the release from main (docs/releasing.md). A develop profile
@@ -39,6 +44,12 @@ next release: Nextcloud's 33.0.6-gentian7 sat in ImagePullBackOff, and its
 Helm install with it. So on develop a profile names the develop build, as it
 names a chart's -develop.<sha7>; --released (a pull request into main, or main
 itself) refuses a develop tag and asks for IMAGE_TAG again.
+
+An update of what an image is built from moves IMAGE_TAG in the same commit,
+before any build of it exists. So on develop a profile may also still name the
+image the last release published, as it still names a released chart: develop
+clusters run that one until the profile is pointed at the develop build, and
+--released holds the release to the new IMAGE_TAG.
   any other image              the registry must hold a manifest for it, asked
       anonymously as a cluster without pull secrets would. Docker Hub, which
       answers an unknown repository with 401, is asked through its own API.
@@ -54,6 +65,7 @@ from __future__ import annotations
 import argparse
 import pathlib
 import re
+import subprocess
 import sys
 
 import yaml
@@ -77,10 +89,125 @@ def built_tags() -> dict[str, str]:
     return tags
 
 
+def released_tags(ref: str) -> dict[str, str]:
+    """image name -> IMAGE_TAG as the last release states it, read from ref
+    (main). Empty when git or the ref is not there: no tag is then accepted
+    for being released."""
+    tags: dict[str, str] = {}
+    for env in REPO.glob("images/*/versions.env"):
+        shown = subprocess.run(
+            ["git", "-C", str(REPO), "show", f"{ref}:{env.relative_to(REPO)}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if shown.returncode == 0:
+            found = re.search(r"^IMAGE_TAG=(\S+)", shown.stdout, re.M)
+            if found:
+                tags[env.parent.name] = found.group(1).strip("\"'")
+    return tags
+
+
+MATRIX = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
+
+
+def image_builds() -> list[tuple[str, str, str]]:
+    """(job, image name, versions file or "") for every image CI builds.
+
+    A step of the image action names the image and its versions.env; a
+    `${{ matrix.<key> }}` in either is expanded over the job's matrix. A step
+    that gives refs by hand instead is listed with no versions file.
+    """
+    workflow = yaml.safe_load(WORKFLOW.read_text()) or {}
+    builds: list[tuple[str, str, str]] = []
+    for job_name, job in (workflow.get("jobs") or {}).items():
+        matrix = ((job.get("strategy") or {}).get("matrix") or {}) if isinstance(job, dict) else {}
+        for step in job.get("steps") or [] if isinstance(job, dict) else []:
+            if step.get("uses") != "./.github/actions/image":
+                continue
+            given = step.get("with") or {}
+            name, versions = str(given.get("name") or ""), str(given.get("versions") or "")
+            if not versions:
+                for ref in str(given.get("refs") or "").split():
+                    m = re.search(r"\$\{\{\s*env\.IMAGE_ORG\s*\}\}/([a-z0-9][a-z0-9._/-]*):", ref)
+                    if m:
+                        builds.append((job_name, m.group(1), ""))
+                continue
+            keys = set(MATRIX.findall(name + versions))
+            values = [dict(zip(keys, combo)) for combo in _product([matrix.get(k) or [] for k in keys])]
+            for v in values:
+                expand = lambda text: MATRIX.sub(lambda m: str(v[m.group(1)]), text)  # noqa: E731
+                builds.append((job_name, expand(name), expand(versions)))
+    return builds
+
+
+def _product(lists: list[list]) -> list[tuple]:
+    out: list[tuple] = [()]
+    for values in lists:
+        out = [prefix + (value,) for prefix in out for value in values]
+    return out
+
+
 def images_ci_builds() -> set[str]:
     """Every <name> CI pushes as ${REGISTRY}/${IMAGE_ORG}/<name>:<tag>."""
-    text = WORKFLOW.read_text()
-    return set(re.findall(r"\$\{\{\s*env\.IMAGE_ORG\s*\}\}/([a-z0-9][a-z0-9._/-]*):", text))
+    return {name for _, name, _ in image_builds()}
+
+
+def one_place_errors() -> list[str]:
+    """Where an image's version could be written twice (gentian-apps#448).
+
+    Every image CI builds is built from an images/<dir>/versions.env that
+    sets IMAGE_TAG, and every versions.env is built from. A chart packaged
+    beside the image takes its tag and appVersion from it, so its values.yaml
+    names no tag and its Chart.yaml no appVersion.
+    """
+    errors: list[str] = []
+    used: set[str] = set()
+    for job, name, versions in image_builds():
+        if not versions:
+            errors.append(
+                f"{WORKFLOW.relative_to(REPO)}: job {job} builds {OWN}{name} with refs given by hand; "
+                f"give the image action `name` and `versions` (an images/<dir>/versions.env with IMAGE_TAG)"
+            )
+            continue
+        path = REPO / versions
+        used.add(versions)
+        if not path.is_file():
+            errors.append(
+                f"{WORKFLOW.relative_to(REPO)}: job {job} builds {name} from {versions}, which does not exist"
+            )
+        elif not re.search(r"^IMAGE_TAG=\S", path.read_text(), re.M):
+            errors.append(f"{versions} sets no IMAGE_TAG, the tag {name} is published under")
+    for env in sorted(REPO.glob("images/*/versions.env")):
+        rel = str(env.relative_to(REPO))
+        if rel not in used:
+            errors.append(f"{rel}: no job of {WORKFLOW.relative_to(REPO)} builds an image from it")
+
+    workflow = yaml.safe_load(WORKFLOW.read_text()) or {}
+    for job_name, job in (workflow.get("jobs") or {}).items():
+        matrix = ((job.get("strategy") or {}).get("matrix") or {}) if isinstance(job, dict) else {}
+        for step in job.get("steps") or [] if isinstance(job, dict) else []:
+            given = step.get("with") or {}
+            if step.get("uses") != "./.github/actions/chart" or not given.get("pin-image-tag"):
+                continue
+            keys = set(MATRIX.findall(str(given.get("dir") or "")))
+            for combo in _product([matrix.get(k) or [] for k in keys]):
+                v = dict(zip(keys, combo))
+                chart = REPO / MATRIX.sub(lambda m: str(v[m.group(1)]), str(given["dir"]))
+                values = (chart / "values.yaml").read_text() if (chart / "values.yaml").exists() else ""
+                for line in re.findall(r"^\s*tag:\s*(\S.*)$", values, re.M):
+                    if line.split("#")[0].strip() not in ('""', "''"):
+                        errors.append(
+                            f"{chart.relative_to(REPO)}/values.yaml names tag {line.strip()}; CI writes the "
+                            f'image\'s tag from its versions.env, so the chart names none (tag: "")'
+                        )
+                meta = yaml.safe_load((chart / "Chart.yaml").read_text()) or {}
+                if "appVersion" in meta:
+                    errors.append(
+                        f"{chart.relative_to(REPO)}/Chart.yaml states appVersion {meta['appVersion']!r}; CI sets it "
+                        f"from the image's versions.env when it packages the chart"
+                    )
+    return errors
 
 
 def local_chart_values(name: str) -> dict | None:
@@ -186,10 +313,16 @@ def profile_images(spec: dict):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--released", action="store_true", help="refuse develop builds: a release names IMAGE_TAG")
+    ap.add_argument(
+        "--release-ref",
+        default="origin/main",
+        help="git ref of the last release, whose IMAGE_TAG a develop profile may still name (default origin/main)",
+    )
     args = ap.parse_args()
     tags = built_tags()
+    released = {} if args.released else released_tags(args.release_ref)
     built = images_ci_builds()
-    errors: list[str] = []
+    errors: list[str] = one_place_errors()
     warnings: list[str] = []
     checked = 0
     seen: dict[str, object] = {}
@@ -225,11 +358,12 @@ def main() -> int:
                         )
                         continue
                     if not DEVELOP.match(ref.reference or ""):
-                        if ref.reference != tags[name]:
+                        if ref.reference != tags[name] and ref.reference != released.get(name):
                             errors.append(
                                 f"{at} asks for {ref_text}, but images/{name}/versions.env builds "
-                                f"IMAGE_TAG={tags[name]}. The tenant would run a different build than "
-                                f"the one this repo produces."
+                                f"IMAGE_TAG={tags[name]}"
+                                + (f" and the last release {released[name]}" if name in released else "")
+                                + ". The tenant would run a different build than the one this repo produces."
                             )
                             continue
                         if args.released:

@@ -3,7 +3,7 @@
 #
 # Upstream (UCS-Care-Group/mailcraft, MIT OR Apache-2.0) publishes no image,
 # but every release carries the browser build as static files
-# (mailcraft-web-<version>.zip). This image serves that build unchanged; the
+# (mailcraft-web-<version>.tar.gz). This image serves that build unchanged; the
 # release and its checksum are pinned in versions.env.
 #
 # What serves it is images/app-host in jmap mode, given as the context named
@@ -13,15 +13,17 @@
 # and sends mail with that server directly. Without a mail server named, the
 # app starts as upstream ships it.
 
-FROM docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6 AS site
+# The build is the same files on every platform, so this stage runs on the
+# builder's own and needs no emulation for another.
+FROM --platform=$BUILDPLATFORM docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6 AS site
 ARG MAILCRAFT_VERSION
 ARG MAILCRAFT_WEB_SHA256
 USER root
 ADD --checksum=sha256:${MAILCRAFT_WEB_SHA256} \
-    https://github.com/UCS-Care-Group/mailcraft/releases/download/v${MAILCRAFT_VERSION}/mailcraft-web-${MAILCRAFT_VERSION}.zip /tmp/web.zip
+    https://github.com/UCS-Care-Group/mailcraft/releases/download/v${MAILCRAFT_VERSION}/mailcraft-web-${MAILCRAFT_VERSION}.tar.gz /tmp/web.tar.gz
 # The sample header rules are for other hosts; the server sets ours. The
 # hashed files are compressed once here and served as they are.
-RUN unzip -q /tmp/web.zip -d /tmp \
+RUN tar -xzf /tmp/web.tar.gz -C /tmp \
  && mv "/tmp/mailcraft-web-${MAILCRAFT_VERSION}" /site \
  && rm -f /site/.htaccess /site/_headers \
  && test -f /site/index.html \

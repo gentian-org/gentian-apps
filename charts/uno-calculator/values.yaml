@@ -5,10 +5,11 @@ replicaCount: 1
 
 image:
   # Built by this repository from upstream source (images/uno-calculator):
-  # upstream publishes no image. A develop build of this chart names the
-  # same commit's develop-<sha7> image instead (pin-image-tag in CI).
+  # upstream publishes no image. No tag here: CI writes the one
+  # images/uno-calculator/versions.env states (IMAGE_TAG, or a develop build's
+  # develop-<sha7>) into the chart it packages.
   repository: ghcr.io/gentian-org/uno-calculator
-  tag: "1.2.4-c32d9b2"
+  tag: ""
   pullPolicy: IfNotPresent
 
 port: 8080

@@ -86,6 +86,7 @@ sidecar charts and images.
 | Guide | Audience |
 |-------|----------|
 | [docs/app-profile-guide.md](docs/app-profile-guide.md) | Publish an **existing** Helm chart (profile YAML only) |
+| [docs/upstream-release-guide.md](docs/upstream-release-guide.md) | For app maintainers: how to release so that a catalog can follow, verify and adopt each version |
 | [docs/custom-app-guide.md](docs/custom-app-guide.md) | Build a **new** Gentian-native app end-to-end |
 
 ## Adding an upstream app

@@ -77,7 +77,26 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.3"
+  version: "0.5.6"
+  upstream:
+    - name: erpnext
+      source: oci
+      repository: docker.io/frappe/erpnext
+      versionFile: charts/erpnext/values.yaml
+      key: image.tag
+      series: 16.x
+      checksum: digest
+      checksumKey: image.digest
+      maintainer: brandli
+    - name: valkey
+      source: oci
+      repository: docker.io/valkey/valkey
+      versionFile: charts/erpnext/values.yaml
+      key: redis.image.tag
+      series: 8.x
+      checksum: digest
+      checksumKey: redis.image.digest
+      maintainer: brandli
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -109,7 +128,7 @@ spec:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: erpnext
-      version: "0.1.0"
+      version: "0.1.1"
 
     valueMapping:
       oidc:
@@ -262,7 +281,9 @@ spec:
       # app loses USER_ROLES. Administrator is never touched. A person who has not signed
       # in yet gets an account by email, which their first sign-in takes.
       syncJob:
-        image: docker.io/frappe/erpnext:v16.51.1
+        # The image the chart runs (its values' image.tag and image.digest);
+        # scripts/upstream.py moves this copy with that pin.
+        image: docker.io/frappe/erpnext:v16.51.1@sha256:85b63c68a1e7992179f5448f334916a49b2e47e5e7382fc346039d073bc7ca27
         env:
           - name: ADMIN_API_KEY
             secretKeyRef:
