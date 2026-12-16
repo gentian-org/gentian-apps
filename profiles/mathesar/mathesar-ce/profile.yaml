@@ -66,7 +66,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.7-dev"
+  version: "0.5.7"
   upstream:
     - name: mathesar
       source: oci
@@ -98,7 +98,7 @@ spec:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: mathesar
-      version: "0.1.5-develop.a649777"
+      version: "0.1.5"
 
     valueMapping:
       oidc:

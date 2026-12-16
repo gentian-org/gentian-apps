@@ -63,7 +63,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.1.5-dev"
+  version: "0.1.5"
   upstream:
     - name: vikunja
       source: oci
@@ -94,7 +94,7 @@ spec:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: vikunja
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.1.1-develop.a649777"
+      version: "0.1.1"
 
     valueMapping:
       oidc:

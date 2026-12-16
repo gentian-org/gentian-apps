@@ -77,7 +77,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.6-dev"
+  version: "0.5.6"
   upstream:
     - name: erpnext
       source: oci
@@ -128,7 +128,7 @@ spec:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: erpnext
-      version: "0.1.1-develop.a649777"
+      version: "0.1.1"
 
     valueMapping:
       oidc:
