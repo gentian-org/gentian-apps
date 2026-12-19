@@ -35,6 +35,10 @@ spec:
         description: |-
           ComponentProfile is a catalog entry for a system service, an app or an
           agent. The cluster holds only the profiles something installed refers to.
+
+          A bridge signs nobody in and asks the realm for nothing: the token a call
+          to it carries is obtained by the component that vouches for the person, so
+          a bridge has no client of its own.
         properties:
           apiVersion:
             description: |-
@@ -392,6 +396,45 @@ spec:
                     required:
                     - profile
                     type: object
+                  homes:
+                    description: |-
+                      Homes are the homes of the tenant an agent bridge works in, as the
+                      person a call is made for and by the grant of the app it connects:
+                      each only while that app is granted the home's contract as the person
+                      (its integration marked asPerson, granted by the tenant's
+                      administrator). While it is, the bridge's entry on its callers' list
+                      names the home's scope, the bridge is told the home's address, and its
+                      pods reach the home's. Without the grant, and once it is withdrawn or
+                      the app uninstalled, none of the three. Absent, the bridge works in no
+                      home, whatever its app is granted.
+                    items:
+                      description: BridgeHome is one home an agent bridge works in
+                        by its app's grant.
+                      properties:
+                        contract:
+                          description: Contract is the home's contract.
+                          enum:
+                          - file-store
+                          - calendar-store
+                          - contacts-store
+                          type: string
+                        endpointKey:
+                          description: |-
+                            EndpointKey is the dot-separated Helm values path at which the bridge
+                            is told the home's address inside the tenant, while the grant stands.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]*(\.[a-zA-Z0-9][a-zA-Z0-9_-]*)*$
+                          type: string
+                      required:
+                      - contract
+                      - endpointKey
+                      type: object
+                    maxItems: 3
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - contract
+                    x-kubernetes-list-type: map
                   ways:
                     description: |-
                       Ways are the directions the bridge's calls go, each in one protocol
@@ -409,6 +452,7 @@ spec:
                           - agents
                           - outside
                           - partner
+                          - platform
                           type: string
                         caller:
                           description: Caller is who opens the calls.
@@ -608,6 +652,53 @@ spec:
                           - person
                           - tenant
                           type: string
+                        tools:
+                          description: |-
+                            Tools are the tools of the tool server at Endpoint, each with its
+                            class, as they were when the profile was reviewed. The server is still
+                            asked for its tools, their descriptions and their inputs; what a tool
+                            is allowed to be called as, whether it reads, changes or changes what
+                            cannot be undone, is what is written here. The callers are handed the
+                            list beside the endpoint. A tool the server offers and the list does
+                            not name has no class, which its callers take as the strictest.
+                          items:
+                            description: |-
+                              BridgeTool is one tool of a bridge's tool server inside the tenant, as the
+                              profile classes it.
+                            properties:
+                              class:
+                                description: |-
+                                  Class is read for a tool that changes nothing, change for one whose
+                                  change can be taken back, and irreversible for one whose change
+                                  cannot.
+                                enum:
+                                - read
+                                - change
+                                - irreversible
+                                type: string
+                              name:
+                                description: |-
+                                  Name is the tool's name without its version: the server lists the
+                                  tool as <name>.v<version>.
+                                maxLength: 63
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                type: string
+                              version:
+                                description: Version is the tool's version.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                            required:
+                            - class
+                            - name
+                            - version
+                            type: object
+                          maxItems: 256
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          - version
+                          x-kubernetes-list-type: map
                       required:
                       - callee
                       - caller
@@ -645,6 +736,10 @@ spec:
                       - message: 'endpoint is where the tenant''s agents reach the
                           bridge''s tool server: only for a way whose caller is agents'
                         rule: '!has(self.endpoint) || self.caller == ''agents'''
+                      - message: 'tools are the tools of the bridge''s tool server
+                          inside the tenant: only for a way with an endpoint; a tool
+                          server outside the platform lists its tools under outside'
+                        rule: '!has(self.tools) || has(self.endpoint)'
                     maxItems: 16
                     minItems: 1
                     type: array
@@ -675,6 +770,10 @@ spec:
                 - message: 'addonsValuesPath tells the bridge the add-ons of the app
                     it connects: it needs spec.bridge.app'
                   rule: '!has(self.addonsValuesPath) || has(self.app)'
+                - message: 'homes are worked in by the grant of the app an agent bridge
+                    connects: they need a way from agents to app'
+                  rule: '!has(self.homes) || self.ways.exists(w, w.caller == ''agents''
+                    && w.callee == ''app'')'
               classes:
                 description: |-
                   Classes lists the modes this component may be deployed under. It is a
@@ -1323,25 +1422,71 @@ spec:
                       maxItems: 64
                       type: array
                       x-kubernetes-list-type: set
+                    redirectWithoutSession:
+                      description: |-
+                        RedirectWithoutSession sends a browser that has no session from some
+                        paths of an entry behind sign-in to the same paths on this entry's
+                        public address. An app hands out links to its guest pages on its own
+                        host, which is behind sign-in; a guest who opens one would otherwise
+                        meet the realm's sign-in page. A person with a session stays where
+                        they are and is themselves.
+
+                        Only while this entry is published: withdrawn or expired, the paths
+                        are behind sign-in again. Only for paths this entry publishes, and only
+                        a page load (GET); the redirect reaches no backend and grants nothing.
+                      properties:
+                        from:
+                          description: |-
+                            From is a gateway entry of the same profile behind the zone's session
+                            (authMode oidc), whose host the app's links name.
+                          maxLength: 40
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        paths:
+                          description: |-
+                            Paths are the path prefixes, by whole segments, redirected. Each lies
+                            within one of this entry's own paths: a redirect to a path it does not
+                            publish would be a redirect to a 404.
+                          items:
+                            maxLength: 512
+                            pattern: ^/[A-Za-z0-9._~/-]*$
+                            type: string
+                          maxItems: 8
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - from
+                      - paths
+                      type: object
                     signInCookies:
                       description: |-
-                        SignInCookies are, on a perimeter entry of authMode app, the cookies
-                        of the app's own browser sign-in and the paths it runs on: an app
-                        whose callers present its own token in the Authorization header, but
-                        which signs a person in with a redirect to the identity provider and
-                        keeps the state of that redirect in a cookie of its own. On these
-                        paths alone the publishing proxy passes the named cookies to the app
-                        and the cookies the app sets back to the browser; everywhere else on
-                        the entry no cookie passes, as on any perimeter entry. The tenant's
-                        perimeter approver approves the entry with them.
+                        SignInCookies are cookies of the app's own that pass on a perimeter
+                        entry, and the paths they pass on. Two kinds of app need them:
+
+                          - On an entry of authMode app, the cookies of the app's own browser
+                            sign-in: an app whose callers present its own token in the
+                            Authorization header, but which signs a person in with a redirect
+                            to the identity provider and keeps the state of that redirect in a
+                            cookie of its own (approved as publicAppSignIn).
+                          - On an entry of authMode none, the cookies of a guest's session in
+                            the app: a guest in a call, a visitor who entered a share's
+                            password, whom the app keeps apart from a stranger by a cookie and
+                            a request token tied to it (approved as publicAppSession).
+
+                        On these paths alone the publishing proxy passes the named cookies to
+                        the app and the cookies the app sets back to the browser; everywhere
+                        else on the entry no cookie passes, as on any perimeter entry. The
+                        tenant's perimeter approver approves the entry with them.
                       properties:
                         names:
                           description: |-
                             Names are the cookies passed to the app, by exact name. Every other
                             cookie the browser holds for the domain is removed, the session of
                             the tenant's own sign-in among them.
+                            A name may hold a hyphen, so that a __Host- cookie can be named.
                           items:
-                            pattern: ^[A-Za-z0-9_]{1,64}$
+                            pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$
                             type: string
                           maxItems: 4
                           minItems: 1
@@ -1350,13 +1495,15 @@ spec:
                         paths:
                           description: |-
                             Paths are the path prefixes, by whole segments, where the cookies
-                            pass: the app's sign-in and its return from the identity provider.
-                            A path outside the entry's own paths publishes nothing.
+                            pass: the app's sign-in and its return from the identity provider, or
+                            the pages and calls of a guest's session.
+                            A path outside the entry's own paths publishes nothing. Up to 16: a
+                            guest's pages and the calls they make are more than one sign-in's.
                           items:
                             maxLength: 512
                             pattern: ^/[A-Za-z0-9._~/-]*$
                             type: string
-                          maxItems: 8
+                          maxItems: 16
                           minItems: 1
                           type: array
                           x-kubernetes-list-type: set
@@ -1577,10 +1724,17 @@ spec:
                     rule: '!has(self.exchangedBy) || (self.surface == ''gateway''
                       && self.authMode == ''bearer'')'
                   - message: 'signInCookies is for a perimeter entry with authMode
-                      app: it names the cookies of the app''s own sign-in that pass
-                      on a public address where no cookie passes otherwise'
+                      app or none: it names the cookies of the app''s own sign-in
+                      or guest session that pass on a public address where no cookie
+                      passes otherwise'
                     rule: '!has(self.signInCookies) || (self.surface == ''perimeter''
-                      && self.authMode == ''app'')'
+                      && self.authMode in [''app'', ''none''])'
+                  - message: 'redirectWithoutSession is for a perimeter entry with
+                      authMode none on a host of its own: it sends a browser with
+                      no session from an entry behind sign-in to this entry''s public
+                      address'
+                    rule: '!has(self.redirectWithoutSession) || (self.surface == ''perimeter''
+                      && self.authMode == ''none'' && (!has(self.apex) || !self.apex))'
                 maxItems: 32
                 type: array
                 x-kubernetes-list-map-keys:
@@ -1665,6 +1819,17 @@ spec:
                       description: ServiceRequirements declares kernel services the
                         sidecar needs.
                       properties:
+                        accounts:
+                          description: |-
+                            Accounts declares that the component makes accounts in the realms of
+                            tenants that name it. See AccountsRequirement.
+                          properties:
+                            commission:
+                              description: |-
+                                Commission says the component asks the registrar to make accounts in
+                                the tenants that name it.
+                              type: boolean
+                          type: object
                         authorization:
                           description: |-
                             Authorization declares that the component keeps its own relations in
@@ -1673,11 +1838,10 @@ spec:
                           properties:
                             groups:
                               description: |-
-                                Groups "mirror" is accepted and has no effect. It had the platform
-                                keep the tenant realm's group memberships in the store; no group of
-                                the realm carries a right any more, so nothing is written for it. A
-                                component's own key still cannot write a tuple whose user or object
-                                is a group.
+                                Groups "mirror" is accepted and has no effect: no group of the realm
+                                carries a right, and the platform writes nothing for it. Remove it
+                                from a profile. A component's own key cannot write a tuple whose user
+                                or object is a group.
                               enum:
                               - mirror
                               type: string
@@ -1821,6 +1985,47 @@ spec:
                               - app-schema
                               - public
                               type: string
+                            schemaRoles:
+                              description: |-
+                                SchemaRoles are further accounts on the app's database, each the owner
+                                of one schema there and with no right on anything else in it: for a
+                                workload of the app that keeps state of its own and is to reach none of
+                                the app's. The platform makes each account and its schema with the
+                                app's, and exports, restores and purges the schema with the database.
+                                The chart is handed an account through
+                                package.valueMapping.database.schemaRoles. PostgreSQL only.
+                              items:
+                                description: |-
+                                  DatabaseSchemaRole is one further account on an app's database, and the
+                                  schema it owns.
+                                properties:
+                                  connectionLimit:
+                                    description: |-
+                                      ConnectionLimit is the most connections the account may hold at once.
+                                      Unset is DefaultDatabaseConnectionLimit.
+                                    format: int32
+                                    maximum: 100
+                                    minimum: 1
+                                    type: integer
+                                  name:
+                                    description: |-
+                                      Name is the schema's name, and what the account's name ends with. Not
+                                      the database's own name, nor public, nor one PostgreSQL keeps (pg_...).
+                                    pattern: ^[a-z][a-z0-9_]{0,23}$
+                                    type: string
+                                    x-kubernetes-validations:
+                                    - message: public, information_schema and names
+                                        beginning with pg_ are PostgreSQL's own
+                                      rule: self != 'public' && self != 'information_schema'
+                                        && !self.startsWith('pg_')
+                                required:
+                                - name
+                                type: object
+                              maxItems: 8
+                              type: array
+                              x-kubernetes-list-map-keys:
+                              - name
+                              x-kubernetes-list-type: map
                           type: object
                         identity:
                           description: Identity specifies OIDC requirements.
@@ -2153,16 +2358,20 @@ spec:
                                     person's sign-in token (SASL XOAUTH2) instead of an app password.
 
                                     It is a grant, which is why it is said and never implied by imap: the
-                                    mail server accepts a token only from the sign-in client of an app
-                                    whose profile declares this. The app's client is given the optional
-                                    client scope "mailbox" in the tenant's realm; a token the app obtained
-                                    by asking for that scope names the mail server in its audience and is
-                                    accepted for the mailbox of the person it was issued to, and no other
-                                    token of the app, and no token of any other app, is.
+                                    mail server accepts a token only when it carries the client scope
+                                    "mailbox" of the tenant's realm, which names the mail server in the
+                                    token's audience, and then for the mailbox of the person it was issued
+                                    to. Who is given the scope follows from this declaration alone:
 
-                                    It needs requires.services.identity.oidc, the client the scope is given
-                                    to. Served where the cluster runs its own mail server and the tenant
-                                    has mailboxes on it in a realm of its own; elsewhere it does nothing.
+                                      - an app with a sign-in of its own (requires.services.identity.oidc):
+                                        that client, as an optional scope, so a token opens a mailbox only
+                                        when the app asked for "mailbox" at that sign-in;
+                                      - a bridge, which has no client: the components that vouch for
+                                        people in the tenant, which ask for it with the token they obtain
+                                        for a call to this bridge. The bridge passes that token on.
+
+                                    Served where the cluster runs its own mail server and the tenant has
+                                    mailboxes on it in a realm of its own; elsewhere it does nothing.
                                   type: boolean
                               type: object
                             smtp:
@@ -2266,8 +2475,8 @@ spec:
                               description: |-
                                 BreakGlass lets the same key ask one question more, for a person of
                                 the platform tenant: do they hold break_glass on the cluster now
-                                (cluster#break_glass): through the realm's break-glass group, or by
-                                name until their expiresAt. It is for a component that hands such a
+                                (cluster#break_glass): named on the Cluster claim, until their
+                                expiresAt. It is for a component that hands such a
                                 person a short-lived credential, and is honored for a component of the
                                 platform tenant only, as Audit is.
                               type: boolean
@@ -2381,6 +2590,35 @@ spec:
                           required:
                           - callback
                           type: object
+                        signUps:
+                          description: |-
+                            SignUps declares that the component takes the confirmed sign-ups of
+                            its tenant, when the tenant names it (spec.signUp.notify). See
+                            SignUpsRequirement.
+                          properties:
+                            path:
+                              description: Path is where the sign-ups are posted.
+                                Empty means /.
+                              maxLength: 253
+                              pattern: ^(/[A-Za-z0-9._~-]+)*$
+                              type: string
+                            port:
+                              description: Port is the Service's port.
+                              format: int32
+                              maximum: 65535
+                              minimum: 1
+                              type: integer
+                            service:
+                              description: Service is the name of the Service, in
+                                the component's namespace.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                          required:
+                          - port
+                          - service
+                          type: object
                         storage:
                           description: Storage specifies object storage (S3) and/or
                             filesystem (WebDAV) requirements.
@@ -2492,32 +2730,9 @@ spec:
                               type: boolean
                             keys:
                               description: |-
-                                Keys says where the component publishes the keys its statements are
-                                signed with, as a JWKS. The realm fetches them from there. Left out
-                                only by a component that exchanges and does not vouch.
-                              properties:
-                                path:
-                                  default: /.well-known/jwks.json
-                                  description: Path is where the JWKS is served.
-                                  maxLength: 256
-                                  pattern: ^/[A-Za-z0-9._~/-]*$
-                                  type: string
-                                port:
-                                  description: Port is the Service's port.
-                                  format: int32
-                                  maximum: 65535
-                                  minimum: 1
-                                  type: integer
-                                service:
-                                  description: Service is the name of the component's
-                                    Service.
-                                  maxLength: 63
-                                  minLength: 1
-                                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
-                                  type: string
-                              required:
-                              - port
-                              - service
+                                Keys says the component signs statements about people, with a key
+                                the platform issues it: written "keys: {}". Left out only by a
+                                component that exchanges and does not vouch.
                               type: object
                           type: object
                           x-kubernetes-validations:
@@ -3025,6 +3240,35 @@ spec:
                 - from
                 - none
                 type: string
+              needs:
+                description: |-
+                  Needs are contracts another component of the tenant has to provide for
+                  this one to be worth keeping. Unlike an integration, whose absent peer
+                  is normal, a need is a reason to be there: once no installed component
+                  of the tenant provides a need's contract, the director uninstalls this
+                  component, whatever installed it. A bridge needs the app it connects
+                  besides (spec.bridge.app), which is not written here.
+                items:
+                  description: |-
+                    ComponentNeed is a contract a component needs another component of its
+                    tenant to provide (ComponentProfile spec.needs).
+                  properties:
+                    contract:
+                      description: |-
+                        Contract is the contract's name, as its providers list it under
+                        spec.provides.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9-]+$
+                      type: string
+                  required:
+                  - contract
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - contract
+                x-kubernetes-list-type: map
               package:
                 description: Package is how the component is deployed.
                 properties:
@@ -3316,6 +3560,26 @@ spec:
                     x-kubernetes-list-map-keys:
                     - repository
                     x-kubernetes-list-type: map
+                  sizes:
+                    description: |-
+                      Sizes are chart values per tenant size, merged over ExtraValues: what
+                      the component requests for a small, a medium and a large tenant. The
+                      block of the tenant's size applies; a size the profile leaves out adds
+                      nothing, so the requests in ExtraValues stand.
+                    properties:
+                      large:
+                        description: Large are the values for a tenant of size large.
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
+                      medium:
+                        description: Medium are the values for a tenant of size medium.
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
+                      small:
+                        description: Small are the values for a tenant of size small.
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
+                    type: object
                   valueMapping:
                     description: ValueMapping places what the platform granted into
                       the chart's values.
@@ -3373,6 +3637,38 @@ spec:
                               Useful for charts that expose separate read and write connection endpoints
                               (e.g. OX App Suite's global.mysql.auth.readUser).
                             type: string
+                          schemaRoles:
+                            description: |-
+                              SchemaRoles hand the chart the further accounts the profile declares
+                              (requires.services.database.schemaRoles). Host, port and database name
+                              are the database's own, above.
+                            items:
+                              description: SchemaRoleValueMapping maps one schema
+                                role's values to Helm chart keys.
+                              properties:
+                                name:
+                                  description: Name is the schema role's name in requires.services.database.schemaRoles.
+                                  type: string
+                                passwordKey:
+                                  description: PasswordKey is the Helm value key for
+                                    the account's password.
+                                  type: string
+                                schemaKey:
+                                  description: |-
+                                    SchemaKey is the Helm value key for the name of the schema the account
+                                    owns.
+                                  type: string
+                                userKey:
+                                  description: UserKey is the Helm value key for the
+                                    account's name.
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
                           secretNameKey:
                             description: |-
                               HostKey is the Helm value key for the database host.
@@ -3553,6 +3849,19 @@ spec:
                               the order is the preference: a tenant listing de then en is saying it is
                               German-speaking and also serves English.
                             type: string
+                          desktopHostKey:
+                            description: |-
+                              DesktopHostKey receives the host the desktop answers on in the
+                              component's zone, from the desktop profile's first gateway entry, and
+                              the empty string where there is no desktop. A component sends a person
+                              back there after something it started for them in the desktop, at an
+                              address the platform states rather than one a request names.
+
+                              Like the URL keys above it is more than a fact: naming it is also what
+                              lets the desktop's API reach the component, in-cluster, on the ports of
+                              the component's own gateway entries, so the desktop can call it with
+                              the person's own token. Only a platform-trust profile may name it.
+                            type: string
                           desktopUrlKey:
                             description: |-
                               DesktopURLKey receives the in-cluster address of the API of the
@@ -3588,6 +3897,15 @@ spec:
                               provider whose tokens the edge forwards. A backend verifies the
                               forwarded token against it and nothing else.
                             type: string
+                          jwksBaseKey:
+                            description: |-
+                              JWKSBaseKey receives the identity provider's base address inside the
+                              cluster, where a backend fetches the realm's signing keys
+                              (<base>/realms/<realm>/protocol/openid-connect/certs). The issuer a
+                              token must carry stays the one IssuerKey receives. Naming it opens
+                              the component's egress to the identity provider's pods on that port,
+                              and its pods are not given the issuer's public name to dial.
+                            type: string
                           kernelDomainKey:
                             description: KernelDomainKey receives the cluster's kernel
                               domain.
@@ -3612,7 +3930,7 @@ spec:
                             description: |-
                               RegistrarURLKey receives the registrar's in-cluster URL: where a
                               console relays, with the person's own token, the managing of a
-                              tenant's people and groups. Like the two above, naming it is what
+                              tenant's people and what they hold. Like the two above, naming it is what
                               opens the component's egress to the control namespace.
 
                               The registrar serves the paths the director served for people, so a
@@ -4383,6 +4701,17 @@ spec:
                       and then contracts, which is the word the open named set in Provides
                       already holds.
                     properties:
+                      accounts:
+                        description: |-
+                          Accounts declares that the component makes accounts in the realms of
+                          tenants that name it. See AccountsRequirement.
+                        properties:
+                          commission:
+                            description: |-
+                              Commission says the component asks the registrar to make accounts in
+                              the tenants that name it.
+                            type: boolean
+                        type: object
                       authorization:
                         description: |-
                           Authorization declares that the component keeps its own relations in
@@ -4391,11 +4720,10 @@ spec:
                         properties:
                           groups:
                             description: |-
-                              Groups "mirror" is accepted and has no effect. It had the platform
-                              keep the tenant realm's group memberships in the store; no group of
-                              the realm carries a right any more, so nothing is written for it. A
-                              component's own key still cannot write a tuple whose user or object
-                              is a group.
+                              Groups "mirror" is accepted and has no effect: no group of the realm
+                              carries a right, and the platform writes nothing for it. Remove it
+                              from a profile. A component's own key cannot write a tuple whose user
+                              or object is a group.
                             enum:
                             - mirror
                             type: string
@@ -4539,6 +4867,47 @@ spec:
                             - app-schema
                             - public
                             type: string
+                          schemaRoles:
+                            description: |-
+                              SchemaRoles are further accounts on the app's database, each the owner
+                              of one schema there and with no right on anything else in it: for a
+                              workload of the app that keeps state of its own and is to reach none of
+                              the app's. The platform makes each account and its schema with the
+                              app's, and exports, restores and purges the schema with the database.
+                              The chart is handed an account through
+                              package.valueMapping.database.schemaRoles. PostgreSQL only.
+                            items:
+                              description: |-
+                                DatabaseSchemaRole is one further account on an app's database, and the
+                                schema it owns.
+                              properties:
+                                connectionLimit:
+                                  description: |-
+                                    ConnectionLimit is the most connections the account may hold at once.
+                                    Unset is DefaultDatabaseConnectionLimit.
+                                  format: int32
+                                  maximum: 100
+                                  minimum: 1
+                                  type: integer
+                                name:
+                                  description: |-
+                                    Name is the schema's name, and what the account's name ends with. Not
+                                    the database's own name, nor public, nor one PostgreSQL keeps (pg_...).
+                                  pattern: ^[a-z][a-z0-9_]{0,23}$
+                                  type: string
+                                  x-kubernetes-validations:
+                                  - message: public, information_schema and names
+                                      beginning with pg_ are PostgreSQL's own
+                                    rule: self != 'public' && self != 'information_schema'
+                                      && !self.startsWith('pg_')
+                              required:
+                              - name
+                              type: object
+                            maxItems: 8
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
                         type: object
                       identity:
                         description: Identity specifies OIDC requirements.
@@ -4870,16 +5239,20 @@ spec:
                                   person's sign-in token (SASL XOAUTH2) instead of an app password.
 
                                   It is a grant, which is why it is said and never implied by imap: the
-                                  mail server accepts a token only from the sign-in client of an app
-                                  whose profile declares this. The app's client is given the optional
-                                  client scope "mailbox" in the tenant's realm; a token the app obtained
-                                  by asking for that scope names the mail server in its audience and is
-                                  accepted for the mailbox of the person it was issued to, and no other
-                                  token of the app, and no token of any other app, is.
+                                  mail server accepts a token only when it carries the client scope
+                                  "mailbox" of the tenant's realm, which names the mail server in the
+                                  token's audience, and then for the mailbox of the person it was issued
+                                  to. Who is given the scope follows from this declaration alone:
 
-                                  It needs requires.services.identity.oidc, the client the scope is given
-                                  to. Served where the cluster runs its own mail server and the tenant
-                                  has mailboxes on it in a realm of its own; elsewhere it does nothing.
+                                    - an app with a sign-in of its own (requires.services.identity.oidc):
+                                      that client, as an optional scope, so a token opens a mailbox only
+                                      when the app asked for "mailbox" at that sign-in;
+                                    - a bridge, which has no client: the components that vouch for
+                                      people in the tenant, which ask for it with the token they obtain
+                                      for a call to this bridge. The bridge passes that token on.
+
+                                  Served where the cluster runs its own mail server and the tenant has
+                                  mailboxes on it in a realm of its own; elsewhere it does nothing.
                                 type: boolean
                             type: object
                           smtp:
@@ -4982,8 +5355,8 @@ spec:
                             description: |-
                               BreakGlass lets the same key ask one question more, for a person of
                               the platform tenant: do they hold break_glass on the cluster now
-                              (cluster#break_glass): through the realm's break-glass group, or by
-                              name until their expiresAt. It is for a component that hands such a
+                              (cluster#break_glass): named on the Cluster claim, until their
+                              expiresAt. It is for a component that hands such a
                               person a short-lived credential, and is honored for a component of the
                               platform tenant only, as Audit is.
                             type: boolean
@@ -5094,6 +5467,35 @@ spec:
                             x-kubernetes-list-type: map
                         required:
                         - callback
+                        type: object
+                      signUps:
+                        description: |-
+                          SignUps declares that the component takes the confirmed sign-ups of
+                          its tenant, when the tenant names it (spec.signUp.notify). See
+                          SignUpsRequirement.
+                        properties:
+                          path:
+                            description: Path is where the sign-ups are posted. Empty
+                              means /.
+                            maxLength: 253
+                            pattern: ^(/[A-Za-z0-9._~-]+)*$
+                            type: string
+                          port:
+                            description: Port is the Service's port.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                          service:
+                            description: Service is the name of the Service, in the
+                              component's namespace.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - port
+                        - service
                         type: object
                       storage:
                         description: Storage specifies object storage (S3) and/or
@@ -5206,32 +5608,9 @@ spec:
                             type: boolean
                           keys:
                             description: |-
-                              Keys says where the component publishes the keys its statements are
-                              signed with, as a JWKS. The realm fetches them from there. Left out
-                              only by a component that exchanges and does not vouch.
-                            properties:
-                              path:
-                                default: /.well-known/jwks.json
-                                description: Path is where the JWKS is served.
-                                maxLength: 256
-                                pattern: ^/[A-Za-z0-9._~/-]*$
-                                type: string
-                              port:
-                                description: Port is the Service's port.
-                                format: int32
-                                maximum: 65535
-                                minimum: 1
-                                type: integer
-                              service:
-                                description: Service is the name of the component's
-                                  Service.
-                                maxLength: 63
-                                minLength: 1
-                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
-                                type: string
-                            required:
-                            - port
-                            - service
+                              Keys says the component signs statements about people, with a key
+                              the platform issues it: written "keys: {}". Left out only by a
+                              component that exchanges and does not vouch.
                             type: object
                         type: object
                         x-kubernetes-validations:
@@ -5447,7 +5826,7 @@ spec:
                         Stored at gentian-os/tenants/{tenant}/apps/{app}/supplied/{name}, one
                         property per field, with the app's other credentials: purging the app
                         removes it. Not in a tenant's bundle, like every credential a person typed
-                        in (security.md §6.4): the issuer has it, and a restore asks for it again.
+                        in (docs/security/design.md §6.4): the issuer has it, and a restore asks for it again.
                       properties:
                         description:
                           description: |-
@@ -5517,6 +5896,15 @@ spec:
                           minLength: 1
                           pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                           type: string
+                        optional:
+                          description: |-
+                            Optional marks a credential the app goes without until a person sets
+                            it. The release does not wait for it: its fields are read by an
+                            ExternalSecret of their own and reach the chart as optional values,
+                            which the release takes on its next reconcile once they are set. Not
+                            for an action, which reads its credentials as files and waits for
+                            each one.
+                          type: boolean
                       required:
                       - displayName
                       - fields
@@ -5530,7 +5918,7 @@ spec:
                   own OIDC clients lasts: the operator sets it as the clients' session
                   lifespan, and past that age from sign-in the realm refuses their
                   refresh, so the app cannot renew its tokens for that person without a
-                  new sign-in, which reads the person's groups again. It does not end a
+                  new sign-in, which reads the person's roles again. It does not end a
                   session the app keeps in its own cookie: an app that does not go back
                   to the realm once a person is signed in keeps that session for as long
                   as the app itself allows. Unset, the clients keep the realm's limits.
@@ -5544,7 +5932,161 @@ spec:
                 - platform
                 - certified
                 - experimental
+                - workspace-built
                 type: string
+              upstream:
+                description: |-
+                  Upstream says where the app comes from upstream: each source the
+                  catalog builds or packages it from, where the catalog pins that
+                  source's version, and how a new release of it is verified and adopted.
+                  It is what tells a catalog how far it is behind upstream, as the update
+                  report (docs/concepts/versioning.md §4.2) tells a cluster how far it is
+                  behind its catalog. The platform does not read it; the catalog's own
+                  tools do.
+                items:
+                  description: |-
+                    UpstreamSource is one source an app is built or packaged from: an
+                    application release, an add-on of it, the chart it is installed with.
+                  properties:
+                    asset:
+                      description: |-
+                        Asset is the release asset that is fetched, a glob over its file name
+                        in which {version} stands for the release's version, such as
+                        wordcraft-web-{version}.zip. Only for github-releases.
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    checksum:
+                      description: Checksum is how a new release is verified before
+                        it is adopted.
+                      enum:
+                      - sha256-of-asset
+                      - upstream-checksum-file
+                      - cosign
+                      - digest
+                      - commit
+                      type: string
+                    checksumKey:
+                      description: |-
+                        ChecksumKey is where in versionFile the checksum is pinned, beside the
+                        version: the asset's SHA-256 (CRAFT_WEB_SHA256) or the commit the tag
+                        names (OPEN_WEBUI_COMMIT). Required for sha256-of-asset,
+                        upstream-checksum-file and commit; a digest is part of the pinned value
+                        itself, and cosign pins nothing.
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    hold:
+                      description: |-
+                        Hold stops updates of this source until it is removed. A new release
+                        is still reported, with the reason.
+                      properties:
+                        reason:
+                          description: |-
+                            Reason is why, for whoever reads the report: what breaks, which issue
+                            tracks it.
+                          maxLength: 500
+                          minLength: 10
+                          type: string
+                      required:
+                      - reason
+                      type: object
+                    key:
+                      description: |-
+                        Key is where in that file: a variable of an env file (CRAFT_VERSION),
+                        or a dotted path in a YAML file (spec.package.chart.version).
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    maintainer:
+                      description: |-
+                        Maintainer is who reviews an update of this source: a person or a
+                        team of the catalog's repository, as its code owners name them.
+                      maxLength: 100
+                      minLength: 1
+                      type: string
+                    name:
+                      description: |-
+                        Name is what the source is called in the catalog, such as
+                        wordcraft-web or nextcloud-calendar. Unique within the profile.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    repository:
+                      description: |-
+                        Repository is where, for that source: owner/name on GitHub, an image
+                        repository for oci, a chart repository and chart for helm
+                        (oci://... or https://.../<chart>).
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    scheme:
+                      default: semver
+                      description: |-
+                        Scheme is how the source numbers its releases. A release that breaks
+                        by its scheme is reported and never adopted without a person.
+                      enum:
+                      - semver
+                      - semver-0
+                      type: string
+                    series:
+                      description: |-
+                        Series limits what is followed to one line of releases: 18.x follows
+                        every 18 release and only reports 19; 0.20.x follows patches of 0.20.
+                        Absent, every release is followed, within what scheme says breaks.
+                      maxLength: 32
+                      pattern: ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?\.x$
+                      type: string
+                    source:
+                      description: Source is where the releases are published.
+                      enum:
+                      - github-releases
+                      - github-tags
+                      - oci
+                      - helm
+                      type: string
+                    versionFile:
+                      description: |-
+                        VersionFile is the file of the catalog's repository the version is
+                        pinned in, relative to its root, such as images/wordcraft/versions.env.
+                        A version is written in one place, and this names it.
+                      maxLength: 256
+                      minLength: 1
+                      pattern: ^[^/].*$
+                      type: string
+                  required:
+                  - checksum
+                  - key
+                  - maintainer
+                  - name
+                  - repository
+                  - source
+                  - versionFile
+                  type: object
+                  x-kubernetes-validations:
+                  - message: 'asset is for source github-releases: only a release
+                      has assets'
+                    rule: '!has(self.asset) || self.source == ''github-releases'''
+                  - message: 'checksum sha256-of-asset and upstream-checksum-file
+                      verify a release asset: they need source github-releases'
+                    rule: '!(self.checksum in [''sha256-of-asset'', ''upstream-checksum-file''])
+                      || self.source == ''github-releases'''
+                  - message: 'checksum digest is for source oci or helm: only an image
+                      or a chart has a content digest'
+                    rule: self.checksum != 'digest' || self.source in ['oci', 'helm']
+                  - message: 'checksum commit is for source github-releases or github-tags:
+                      only a tag names a commit'
+                    rule: self.checksum != 'commit' || self.source in ['github-releases',
+                      'github-tags']
+                  - message: 'checksum sha256-of-asset, upstream-checksum-file and
+                      commit are pinned beside the version: name where, in checksumKey'
+                    rule: '!(self.checksum in [''sha256-of-asset'', ''upstream-checksum-file'',
+                      ''commit'']) || has(self.checksumKey)'
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               version:
                 description: Version is the catalog entry's version, not the upstream
                   project's.
@@ -5679,17 +6221,24 @@ spec:
               rule: '!has(self.__package__.valueMapping) || !has(self.__package__.valueMapping.platform)
                 || !has(self.__package__.valueMapping.platform.desktopUrlKey) || self.__package__.valueMapping.platform.desktopUrlKey.size()
                 == 0 || self.trustTier == ''platform'''
+            - message: 'desktopHostKey requires trustTier platform: naming it opens
+                the desktop''s API a way to the component'
+              rule: '!has(self.__package__.valueMapping) || !has(self.__package__.valueMapping.platform)
+                || !has(self.__package__.valueMapping.platform.desktopHostKey) ||
+                self.__package__.valueMapping.platform.desktopHostKey.size() == 0
+                || self.trustTier == ''platform'''
             - message: 'requires.services.identity.sidecar.database needs requires.services.database:
                 the database the handler is given is the app''s own'
               rule: '!has(self.requires) || !has(self.requires.services) || !has(self.requires.services.identity)
                 || !has(self.requires.services.identity.sidecar) || !has(self.requires.services.identity.sidecar.database)
                 || !self.requires.services.identity.sidecar.database || has(self.requires.services.database)'
             - message: 'requires.services.mail.imap.tokenSignIn needs requires.services.identity.oidc:
-                the sign-in client whose tokens the mail server is to accept'
+                the sign-in client whose tokens the mail server is to accept (a bridge
+                has none, and is handed the token)'
               rule: '!has(self.requires) || !has(self.requires.services) || !has(self.requires.services.mail)
                 || !has(self.requires.services.mail.imap) || !has(self.requires.services.mail.imap.tokenSignIn)
-                || !self.requires.services.mail.imap.tokenSignIn || (has(self.requires.services.identity)
-                && has(self.requires.services.identity.oidc))'
+                || !self.requires.services.mail.imap.tokenSignIn || has(self.bridge)
+                || (has(self.requires.services.identity) && has(self.requires.services.identity.oidc))'
             - message: 'a component the platform places on tenants declares requires.services.llm
                 only at trustTier platform: it is given a key at the model gateway
                 without a tenant having installed it'
@@ -5796,6 +6345,9 @@ spec:
               rule: '!has(self.action) || (!has(self.__package__.chart) && !has(self.__package__.composition)
                 && !has(self.__package__.api) && !has(self.__package__.addon) && has(self.__package__.images)
                 && self.__package__.images.size() == 1)'
+            - message: 'trustTier workspace-built is for an action: one image its
+                tenant built and signed, and nothing else'
+              rule: self.trustTier != 'workspace-built' || has(self.action)
             - message: 'an action requires no service: what a run needs it asks of
                 the component that started it'
               rule: '!has(self.action) || !has(self.requires) || !has(self.requires.services)'
@@ -5914,6 +6466,10 @@ spec:
             || !has(self.spec.requires.services.identity.oidc.audiences) || self.spec.requires.services.identity.oidc.audiences.all(a,
             a.startsWith(self.metadata.name + ''-'') && size(a) > size(self.metadata.name)
             + 1)'
+        - message: 'a bridge has no client of its own (requires.services.identity.oidc):
+            the token a call to it carries is obtained for it'
+          rule: '!has(self.spec.bridge) || !has(self.spec.requires) || !has(self.spec.requires.services)
+            || !has(self.spec.requires.services.identity) || !has(self.spec.requires.services.identity.oidc)'
     served: true
     storage: true
     subresources:

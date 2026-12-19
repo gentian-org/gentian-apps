@@ -77,3 +77,29 @@ the realm posts to the Service's address, the cookie of the person who signed ou
 afterwards, another person's is not, and a token signed with another key, an unsigned one and
 the realm's own token a second time end nothing. The realm posts once: if Nextcloud is not
 running at that moment the session lasts as long as Nextcloud keeps it.
+
+## Guests
+
+People without an account join a Talk call or open a share link through the entry `guests`, on
+`share.<domain>`. It is a perimeter entry with `authMode: none`: published through the DMZ once
+the workspace's perimeter approver approves it (as `publicAppSession`), and not reachable before
+that.
+
+- **Paths.** Only the guest pages and what they call: `/s` and `/call`, a share's public WebDAV
+  (`/public.php`), Talk's API, the text editor and viewers a share opens in, avatars, and the
+  scripts, styles and images the pages load. No sign-in page, no person's files, no
+  administration, no Collabora.
+- **Session.** A guest's session is Nextcloud's own: the name they chose in a call, a share's
+  password once given. Its cookies pass on the entry's session paths, and no other cookie:
+  `gentian_nc_session`, `oc_sessionPassphrase`, `__Host-nc_sameSiteCookielax` and
+  `__Host-nc_sameSiteCookiestrict`. Nextcloud names its session cookie after the install's random
+  instance ID; the start hook makes it read `session_name` from `gentian-proxy.config.php`
+  instead, so the entry can name it.
+- **Links.** Nextcloud's links stay on `nextcloud.<domain>`. There, a request to `/s/…` or
+  `/call/…` without a session is redirected to the same path on the share host
+  (`redirectWithoutSession`); a person who is signed in stays and joins as themselves.
+  `gentian-proxy.config.php` sets `overwritehost` to the host a request came in on, so a guest's
+  redirects stay on the share host.
+
+`e2e/guest-access/run.sh` runs a guest through a call, its chat, a share link and a password
+share, with the entry's own paths and cookies standing in for the DMZ.
