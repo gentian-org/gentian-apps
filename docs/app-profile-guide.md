@@ -388,6 +388,7 @@ Which `checksum` goes with which source and pin:
 | A clone of a tag | `github-tags` | `commit` | `key`: the bare version. `checksumKey`: the commit the tag names. |
 | An image, pinned as one reference | `oci` | `digest` | `key`: `repository:tag@sha256:…`. No `checksumKey`. |
 | An image, pinned as tag and digest | `oci` | `digest` | `key`: the tag, `8.1.11-alpine`. `checksumKey`: the digest, `sha256:…`. |
+| An image in a chart that takes no digest | `oci` | `digest` | `key`: the tag with its digest, `0.14.3-slim@sha256:…`. No `checksumKey`. |
 
 A GitHub version is pinned bare, without the tag's `v`; an image is pinned by its tag as it
 is. What stands around the three numbers of an image tag is kept: a pin of
@@ -444,15 +445,15 @@ One entry of each kind:
       checksum: sha256-of-asset
       checksumKey: CALENDAR_SHA256
       maintainer: brandli
-    # A tag the build clones, pinned to its commit.
-    - name: open-webui-source
-      source: github-tags
-      repository: open-webui/open-webui
-      versionFile: images/open-webui/versions.env
-      key: OPEN_WEBUI_VERSION
+    # An image in the profile's own values, for a chart that writes
+    # repository:tag and takes no digest: the digest goes with the tag.
+    - name: open-webui
+      source: oci
+      repository: ghcr.io/open-webui/open-webui
+      versionFile: profiles/open-webui/open-webui-ce/profile.yaml
+      key: spec.package.extraValues.image.tag
       scheme: semver-0
-      checksum: commit
-      checksumKey: OPEN_WEBUI_COMMIT
+      checksum: digest
       maintainer: brandli
     # An image pinned as one reference, repository:tag@sha256:…
     - name: roundcube
@@ -485,6 +486,9 @@ One entry of each kind:
   a new patch version.
 - A copy of an upstream image in the profile, for a Job that runs the app's image, moves with
   the pin. Write it as the pin is, `repository:tag@sha256:…`; `check` refuses any other.
+- A pin in a YAML file is changed on its own line, `<last part of key>: <value>`, so the
+  file's comments and quotes stay; that line must be the only one of its kind, which `check`
+  holds. A profile whose own pin or copy moved gets the next `spec.version`.
 - The profile keeps naming the released chart and the released `IMAGE_TAG` until someone
   points it at the develop builds ([releasing.md](releasing.md#what-ci-publishes-from-where)).
 
