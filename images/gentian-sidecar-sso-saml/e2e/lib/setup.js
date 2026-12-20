@@ -411,7 +411,7 @@ function logsOf(container) {
 }
 
 module.exports = {
-    NETWORK, IDP_HOST, IDP_BASE, docker, tryDocker, publishedPort, sleep, call, waitFor,
+    NETWORK, SIDECAR_IMAGE, IDP_HOST, IDP_BASE, docker, tryDocker, publishedPort, sleep, call, waitFor,
     startKeycloak, ensureRealm, ensureSidecarClient, sidecarClient, startSidecar, sidecarReady, logsOf,
     logoutUrlOf, signOutAtRealm, removeSidecar, signOutPosts, postSignOut, waitForSignOut, setAppAdmin, setTenantAdmin, appOf, userId, rolesIn, APP_ADMIN_ROLE, ROLE_ATTRIBUTE,
 };

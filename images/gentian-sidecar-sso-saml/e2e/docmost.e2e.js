@@ -53,7 +53,8 @@ function psql(sql) {
     return setup.docker('exec', names.pg, 'psql', '-U', 'docmost', '-d', 'docmost', '-At', '-c', sql);
 }
 
-// The profile's post-install job: its own image and its own script, with the
+// The profile's post-install job: its own script, on the sidecar image this
+// tree builds (the profile names a released build of it), with the
 // environment the platform gives such a job (the app's database and its
 // generated secrets), on the network where Docmost answers under the name the
 // script calls it by. Answers what it printed.
@@ -68,7 +69,7 @@ function runInstallJob() {
     return setup.docker('run', '--rm', '--network', setup.NETWORK, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
         '-v', `${scriptDir}:/scripts:ro`, '--entrypoint', '/bin/sh',
         '-e', `DB_HOST=${names.pg}`, '-e', 'DB_PORT=5432', '-e', 'DB_NAME=docmost', '-e', 'DB_USER=docmost', '-e', 'DB_PASSWORD=dm-e2e',
-        '-e', `APP_SECRET=${APP_SECRET}`, INSTALL.image, '/scripts/run.sh');
+        '-e', `APP_SECRET=${APP_SECRET}`, setup.SIDECAR_IMAGE, '/scripts/run.sh');
 }
 
 // What exists, counted: the run asserts that a second time makes nothing.
@@ -105,7 +106,7 @@ before(async () => {
     });
     await setup.sidecarReady(sidecar);
     // The install: the job runs once Docmost is up, before anybody opens it.
-    assert.equal(INSTALL.image, IMAGE);
+    assert.match(INSTALL.image, /^ghcr\.io\/gentian-org\/sidecar-sso-saml:/);
     installed = runInstallJob();
 });
 
