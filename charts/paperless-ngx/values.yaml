@@ -60,8 +60,8 @@ redis:
     # commands, so the app's redis:// URL is unchanged. Pinned by the digest
     # of the multi-arch index; the tag is only the readable label.
     repository: docker.io/valkey/valkey
-    tag: "8.1.11-alpine"
-    digest: "sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a"
+    tag: "8.1.13-alpine"
+    digest: "sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
     pullPolicy: IfNotPresent
   port: 6379
   # noeviction: Celery's queue lives here, and evicting a key would drop a

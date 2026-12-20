@@ -6,10 +6,10 @@ fullnameOverride: erpnext-ce
 # the mariadb client. Every Frappe process of this chart runs from it.
 image:
   repository: docker.io/frappe/erpnext
-  tag: "v16.51.1"
+  tag: "v16.64.0"
   # The digest of that tag, which the pod pulls by: a tag moved upstream
   # changes nothing here.
-  digest: "sha256:85b63c68a1e7992179f5448f334916a49b2e47e5e7382fc346039d073bc7ca27"
+  digest: "sha256:12344f66d69c50183c6873a2cd0a20f0377b9e3945fde724e958a3ee43cb0fde"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -100,8 +100,8 @@ smtp:
 redis:
   image:
     repository: docker.io/valkey/valkey
-    tag: "8.1.4-alpine"
-    digest: "sha256:e706d1213aaba6896c162bb6a3a9e1894e1a435f28f8f856d14fab2e10aa098b"
+    tag: "8.1.13-alpine"
+    digest: "sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
     pullPolicy: IfNotPresent
   cache:
     port: 13000
