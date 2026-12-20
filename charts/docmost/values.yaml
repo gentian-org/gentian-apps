@@ -8,10 +8,10 @@ image:
   # raw-manifest only), so this is a first-party Gentian chart wrapping the
   # unmodified image — see profiles/docmost/docmost-ce/profile.yaml header.
   repository: docker.io/docmost/docmost
-  tag: "0.95.0"
+  tag: "0.98.2"
   # The digest of that tag, which the pod pulls by: a tag moved upstream
   # changes nothing here.
-  digest: "sha256:41c8d777cf23c74e78f94e676aec328b7d7856f48df5e573543dac68d371e37c"
+  digest: "sha256:a1cb9a3350daeed0929217df75801962f60ad6552f471f03184eb1e5e5a438e5"
   pullPolicy: IfNotPresent
 
 appUrl: ""
@@ -56,8 +56,8 @@ redis:
     # commands, so the app's redis:// URL is unchanged. Pinned by the digest
     # of the multi-arch index; the tag is only the readable label.
     repository: docker.io/valkey/valkey
-    tag: "8.1.11-alpine"
-    digest: "sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a"
+    tag: "8.1.13-alpine"
+    digest: "sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
     pullPolicy: IfNotPresent
   # BullMQ stores job state here, so eviction would silently drop queued jobs.
   # noeviction makes memory pressure a visible error instead.

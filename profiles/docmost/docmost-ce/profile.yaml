@@ -61,7 +61,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.6"
+  version: "0.5.7-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
@@ -188,19 +188,19 @@ spec:
   # address).
   hooks:
     postInstall:
-      # Docmost's own image, for its node and the two libraries below.
-      # The image the chart runs, by its digest; scripts/upstream.py moves
-      # this copy with the chart's pin.
-      image: docker.io/docmost/docmost:0.95.0@sha256:41c8d777cf23c74e78f94e676aec328b7d7856f48df5e573543dac68d371e37c
+      # The sign-in sidecar's image (images/gentian-sidecar-sso-saml), for
+      # node, a shell and the libraries the sign-in handler uses too: Docmost's
+      # own image has no shell, which the platform runs a hook's script with.
+      image: ghcr.io/gentian-org/sidecar-sso-saml:0.4.0
       script: |
         #!/bin/sh
         set -eu
-        cd /app/apps/server
+        cd /usr/src/app
         TENANT='${TENANT_ID}' DOCMOST_URL='http://docmost-ce:3000' exec node - <<'JS'
         'use strict';
         const crypto = require('crypto');
         const jwt = require('jsonwebtoken');
-        const postgres = require('postgres');
+        const { Pool } = require('pg');
 
         const TENANT = process.env.TENANT;
         const BASE = process.env.DOCMOST_URL;
@@ -208,11 +208,11 @@ spec:
         const OWNER = { name: 'Config Account', email: 'config-account@docmost.internal' };
         const WORKSPACE_NAME = 'Docmost';
 
-        const sql = postgres({
+        const pool = new Pool({
           host: process.env.DB_HOST, port: Number(process.env.DB_PORT || 5432), database: process.env.DB_NAME,
-          username: process.env.DB_USER, password: process.env.DB_PASSWORD, max: 1, connect_timeout: 10, onnotice() {},
+          user: process.env.DB_USER, password: process.env.DB_PASSWORD, max: 1, connectionTimeoutMillis: 10000,
         });
-        const q = (text, params) => sql.unsafe(text, params || []);
+        const q = async (text, params) => (await pool.query(text, params || [])).rows;
 
         async function call(path, body, token) {
           const headers = { 'Content-Type': 'application/json' };
@@ -281,9 +281,9 @@ spec:
           }
         }
 
-        main().then(() => sql.end({ timeout: 5 }), (err) => {
+        main().then(() => pool.end(), (err) => {
           console.error(String((err && err.message) || err));
-          return sql.end({ timeout: 5 }).then(() => process.exit(1));
+          return pool.end().then(() => process.exit(1));
         });
         JS
 
