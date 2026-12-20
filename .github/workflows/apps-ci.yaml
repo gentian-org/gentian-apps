@@ -267,30 +267,6 @@ jobs:
           name: xwiki
           versions: images/xwiki/versions.env
 
-  # Open WebUI: upstream's slim image with its frontend rebuilt from the same
-  # release plus images/open-webui/patches (an L5 patch, gentian-apps#306).
-  build-open-webui:
-    needs: [release-gate, scope]
-    if: needs.scope.outputs.relevant == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Build and push Open WebUI image
-        uses: ./.github/actions/image
-        with:
-          dir: images/open-webui
-          platforms: linux/amd64,linux/arm64
-          emulate: arm64
-          publish: ${{ needs.release-gate.outputs.publish }}
-          develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
-          name: open-webui
-          versions: images/open-webui/versions.env
-
   # Uno Calculator: upstream publishes no image, so this builds its
   # WebAssembly output from the commit images/uno-calculator/versions.env
   # pins, and packages the chart naming this build's image.

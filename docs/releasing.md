@@ -106,8 +106,8 @@ those it derives:
 - the patch version of every chart that is packaged beside a changed image or whose values
   changed.
 - a profile's own copy of a moved upstream image, such as a Job that runs the app's image, and
-  then the profile's `spec.version`. `upstream.py check` refuses a copy that is not the pin, tag
-  and digest.
+  then the profile's `spec.version`, as for a pin written in the profile itself.
+  `upstream.py check` refuses a copy that is not the pin, tag and digest.
 
 Sources that are one release seen twice move together or not at all: the tag an image is
 built from and the upstream image it is put on, for instance. They are the entries of one

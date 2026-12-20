@@ -14,8 +14,8 @@ const { test, before, after } = require('node:test');
 const r = require('./lib/restore');
 
 const PROFILE = r.profileOf('profiles/open-webui/open-webui-ce');
-// The repository the profile names, and the chart's default where it names
-// none: the profile runs our own build (images/open-webui) at times.
+// The image the profile names, and the chart's default repository where it
+// names none.
 const IMAGE_VALUES = PROFILE.spec.package.extraValues.image;
 const IMAGE = `${IMAGE_VALUES.repository || 'ghcr.io/open-webui/open-webui'}:${IMAGE_VALUES.tag}`;
 const DATA = '/app/backend/data';

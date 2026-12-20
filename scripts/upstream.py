@@ -110,14 +110,18 @@ def write_env(file: pathlib.Path, key: str, value: str) -> None:
 
 def pinned(entry: dict) -> dict:
     """What the catalog pins for an entry: the tag, its three parts, the
-    checksum, and whether the pin is a whole image reference."""
+    checksum, and whether the pin is a whole image reference or a tag with
+    its digest (tag@sha256:..., for a chart that takes no digest of its own)."""
     file = REPO / entry["versionFile"]
     raw = read_pin(file, entry["key"]) or ""
     ref = IMAGE_REF.match(raw) if entry["source"] == "oci" else None
-    tag = ref.group("tag") if ref else raw
+    inline = None if ref or entry["source"] != "oci" else re.fullmatch(rf"([^@\s]+)@({DIGEST.pattern})", raw)
+    tag = ref.group("tag") if ref else inline.group(1) if inline else raw
     parts = TAG.match(tag)
     if ref:
         checksum = ref.group("digest") or ""
+    elif inline:
+        checksum = inline.group(2)
     elif entry.get("checksumKey"):
         checksum = read_pin(file, entry["checksumKey"]) or ""
     else:
@@ -125,6 +129,7 @@ def pinned(entry: dict) -> dict:
     return {
         "raw": raw,
         "reference": ref.group("repo") if ref else "",
+        "inline": bool(inline),
         "tag": tag,
         "prefix": parts.group("prefix") if parts else "",
         "core": parts.group("core") if parts else "",
@@ -210,6 +215,14 @@ def problems(entry: dict) -> list[str]:
         )
     if pin["reference"] and pin["reference"] != entry["repository"]:
         out.append(f"{at}: {entry['key']} pins {pin['reference']}, not repository {entry['repository']}")
+    if file.suffix in (".yaml", ".yml"):
+        text = file.read_text()
+        for key, current in ((entry["key"], pin["raw"]), (entry.get("checksumKey"), pin["checksum"])):
+            if key and current and len(re.findall(yaml_line(key, current), text)) != 1:
+                out.append(
+                    f"{at}: {entry['versionFile']} needs one line '{key.split('.')[-1]}: {current}', "
+                    "which an update rewrites"
+                )
     if entry.get("checksumKey") and read_pin(file, entry["checksumKey"]) is None:
         out.append(f"{at}: {entry['versionFile']} has no {entry['checksumKey']}")
     elif checksum == "digest" and not DIGEST.fullmatch(pin["checksum"]):
@@ -390,13 +403,25 @@ def pipeline_name(entry: dict) -> str:
     return f"{entry['family']}: {entry['name']} ({entry['repository']})"
 
 
-def pin_target(entry: dict, key: str, value: str, name: str) -> dict:
+def yaml_line(key: str, current: str) -> str:
+    """The one line of a YAML file that holds key's value: its last part,
+    then the value as pinned now, quoted or not. A line edit keeps the file's
+    comments, indentation and quotes as they are, which rewriting the YAML
+    would not."""
+    return rf"""(?m)^(\s*{re.escape(key.split(".")[-1])}:\s*)(["']?){re.escape(current)}["']?(\s*(?:#.*)?)$"""
+
+
+def pin_target(entry: dict, key: str, value: str, current: str) -> dict:
     file = entry["versionFile"]
     if file.endswith((".yaml", ".yml")):
-        spec = {"file": file, "key": "$." + key, "value": value}
-        return {"name": f"{file}: {name}", "kind": "yaml", "disablesourceinput": True, "spec": spec}
-    spec = {"file": file, "matchpattern": rf"(?m)^{re.escape(key)}=.*$", "replacepattern": f"{key}={value}"}
-    return {"name": f"{file}: {name}", "kind": "file", "disablesourceinput": True, "spec": spec}
+        spec = {
+            "file": file,
+            "matchpattern": yaml_line(key, current),
+            "replacepattern": f"${{1}}${{2}}{value}${{2}}${{3}}",
+        }
+    else:
+        spec = {"file": file, "matchpattern": rf"(?m)^{re.escape(key)}=.*$", "replacepattern": f"{key}={value}"}
+    return {"name": f"{file}: {key}", "kind": "file", "disablesourceinput": True, "spec": spec}
 
 
 def manifest(entry: dict, *, pattern: str | None = None, min_age: str | None = None, write: bool = False) -> dict:
@@ -422,11 +447,13 @@ def manifest(entry: dict, *, pattern: str | None = None, min_age: str | None = N
     tag = f'{pin["prefix"]}{{{{ source "version" }}}}{pin["suffix"]}'
     found = '{{ source "checksum" }}'
     if pin["reference"]:
-        doc["targets"] = {"pin": pin_target(entry, entry["key"], f"{pin['reference']}:{tag}@{found}", entry["key"])}
+        doc["targets"] = {"pin": pin_target(entry, entry["key"], f"{pin['reference']}:{tag}@{found}", pin["raw"])}
+    elif pin["inline"]:
+        doc["targets"] = {"pin": pin_target(entry, entry["key"], f"{tag}@{found}", pin["raw"])}
     else:
-        doc["targets"] = {"pin": pin_target(entry, entry["key"], tag, entry["key"])}
+        doc["targets"] = {"pin": pin_target(entry, entry["key"], tag, pin["raw"])}
         if entry.get("checksumKey"):
-            doc["targets"]["checksum"] = pin_target(entry, entry["checksumKey"], found, entry["checksumKey"])
+            doc["targets"]["checksum"] = pin_target(entry, entry["checksumKey"], found, pin["checksum"])
     return doc
 
 
@@ -644,11 +671,11 @@ def follow(before: dict[str, dict], chosen: list[dict]) -> list[str]:
         was, now = before[pipeline_name(entry)], pinned(entry)
         if (was["raw"], was["checksum"]) != (now["raw"], now["checksum"]):
             moved.setdefault(entry["versionFile"], []).append((was["core"], now["core"]))
-            if follow_copies(entry, was, now):
+            if follow_copies(entry, was, now) or REPO / entry["versionFile"] == entry["path"]:
                 profiles.add(entry["path"])
     done, charts = [], set()
     for path in sorted(profiles):
-        done.append(f"{path.relative_to(REPO)}: the Jobs' image follows; spec.version {bump_profile(path)}")
+        done.append(f"{path.relative_to(REPO)}: spec.version {bump_profile(path)}")
     jobs = image_jobs()
     for file, moves in sorted(moved.items()):
         path = REPO / file

@@ -47,24 +47,15 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.7"
+  version: "0.5.8-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
-    - name: open-webui-source
-      source: github-tags
-      repository: open-webui/open-webui
-      versionFile: images/open-webui/versions.env
-      key: OPEN_WEBUI_VERSION
-      scheme: semver-0
-      checksum: commit
-      checksumKey: OPEN_WEBUI_COMMIT
-      maintainer: brandli
-    - name: open-webui-image
+    - name: open-webui
       source: oci
       repository: ghcr.io/open-webui/open-webui
-      versionFile: images/open-webui/versions.env
-      key: OPEN_WEBUI_IMAGE
+      versionFile: profiles/open-webui/open-webui-ce/profile.yaml
+      key: spec.package.extraValues.image.tag
       scheme: semver-0
       checksum: digest
       maintainer: brandli
@@ -261,11 +252,11 @@ spec:
       ingress:
         enabled: false
 
-      # Our build of upstream's 0.10.2-slim, with a patched sign-in page
-      # (images/open-webui, customizations/sign-in-page-patch.yaml).
+      # Upstream's slim image, by its digest: the chart writes
+      # repository:tag, so the digest goes with the tag.
       image:
-        repository: ghcr.io/gentian-org/open-webui
-        tag: "0.10.2-slim-gentian1"
+        repository: ghcr.io/open-webui/open-webui
+        tag: "0.14.3-slim@sha256:89dc128359c27d7380dc6096b03a53d3a5e9740289e859086b25acd1a3762b47"
 
       persistence:
         enabled: true
