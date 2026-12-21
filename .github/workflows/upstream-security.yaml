@@ -1,0 +1,107 @@
+name: Upstream security
+
+# Every night: the HIGH and CRITICAL findings in what the catalog pins from
+# upstream (scripts/upstream.py security, docs/releasing.md "Security
+# updates"). Images are scanned with Trivy, GitHub sources are matched against
+# their repository's advisories.
+#
+#   Security tab   every finding, as code scanning alerts of the tool
+#                  "upstream", at the line of the pin. An alert closes when a
+#                  later run no longer finds it.
+#   pull request   where upstream's newest release in the source's series, or
+#                  a rebuild of the pinned image, is without a finding: that
+#                  release, at once and whatever its age, from the branch
+#                  upstream/security. A held source is reported, not moved.
+#
+# The pull request is pushed and opened as the GitHub App
+# gentian-upstream-updates, as in upstream.yaml, so Apps CI runs on it.
+
+on:
+  schedule:
+    - cron: "29 2 * * *"
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Only these apps, by profile family, comma-separated (roundcube,nextcloud); empty for all"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-security
+  cancel-in-progress: false
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    # The branch is pushed with the App's token; this workflow's own token
+    # makes the label and uploads the findings.
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
+    steps:
+      - name: The App's token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
+        with:
+          app-id: ${{ vars.UPSTREAM_APP_ID }}
+          private-key: ${{ secrets.UPSTREAM_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: develop
+          token: ${{ steps.app.outputs.token }}
+
+      # The alerts belong to develop as it was scanned; the script switches
+      # to the pull request's branch when it opens one.
+      - name: The commit scanned
+        id: scanned
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install updatecli
+        uses: updatecli/updatecli-action@61b386bb42dc7da99f679617a8139e0f167172df  # v3.13.0
+        with:
+          version: v0.126.0
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567  # v0.3.1
+        with:
+          version: v0.77.0
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: The label of the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh label create upstream-update --color 0e8a16 --description "Upstream releases for the catalog (scripts/upstream.py)" --force
+
+      - name: Findings, and the pull request that fixes them
+        id: findings
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+          APPS: ${{ inputs.apps }}
+        run: |
+          # The commit is the App's, under its bot account.
+          id=$(gh api "users/${SLUG}[bot]" --jq .id)
+          export GIT_AUTHOR_NAME="${SLUG}[bot]" GIT_COMMITTER_NAME="${SLUG}[bot]"
+          export GIT_AUTHOR_EMAIL="${id}+${SLUG}[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_EMAIL="${GIT_AUTHOR_EMAIL}"
+          python3 scripts/upstream.py security --apps "${APPS}" --sarif "${RUNNER_TEMP}/upstream.sarif" --pull-request
+
+      # Also when a source could not be read: what was read is uploaded.
+      - name: Upload the findings
+        if: always() && (steps.findings.outcome == 'success' || steps.findings.outcome == 'failure')
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/upstream.sarif
+          category: upstream
+          ref: refs/heads/develop
+          sha: ${{ steps.scanned.outputs.sha }}
