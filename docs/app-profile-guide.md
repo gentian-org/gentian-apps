@@ -394,6 +394,19 @@ A GitHub version is pinned bare, without the tag's `v`; an image is pinned by it
 is. What stands around the three numbers of an image tag is kept: a pin of
 `1.7.7-apache-nonroot` follows only tags that end in `-apache-nonroot`.
 
+**A profile with no source says why.** `upstream.py check`, which CI runs, refuses a
+profile that has neither `spec.upstream` nor the annotation `gentianos.io/upstream-none`,
+with a reason a person can judge: an add-on whose modules are part of the app's own image,
+a bridge that deploys nothing, an upstream this script cannot follow yet. The dashboard
+lists these reasons, so what nobody follows stays in view. A profile that gains sources
+drops the annotation; `check` refuses both together.
+
+```yaml
+metadata:
+  annotations:
+    gentianos.io/upstream-none: "modules of Odoo itself (crm), in the image odoo-base-ce runs and follows"
+```
+
 **A release line that is a branch.** Some upstreams start a new line as a branch and tag
 nothing on it: Odoo's OCB has `19.0` and `20.0`. No entry can follow that, so the profile
 names the line it is on in an annotation, `owner/name@line`:
@@ -1085,7 +1098,8 @@ Before opening a pull request:
       `requires.platform` set
 - [ ] The chart is referenced by coordinate and exists; develop builds are
       pinned by `-develop.<sha7>` and `develop-<sha7>`
-- [ ] Everything pinned for the app has an entry in `spec.upstream`, its
+- [ ] Everything pinned for the app has an entry in `spec.upstream` (or the
+      profile says why it has none, in `gentianos.io/upstream-none`), its
       checksum is pinned beside the version and checked by the build, and
       `python3 scripts/upstream.py check` passes (§4.8)
 - [ ] `fullnameOverride` equals `metadata.name` and every `backend.service`;

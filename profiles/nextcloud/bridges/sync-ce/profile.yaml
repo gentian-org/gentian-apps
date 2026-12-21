@@ -28,12 +28,14 @@ metadata:
     gentianos.io/profile-name: nextcloud-sync-ce
     gentianos.io/profile-family: nextcloud
     gentianos.io/profile-edition: ce
+  annotations:
+    gentianos.io/upstream-none: "deploys nothing: it routes to nextcloud-base-ce, which is followed"
 spec:
   classes:
     - bridge
   launch: none
   trustTier: certified
-  version: "0.3.0"
+  version: "0.3.1-dev"
   requires:
     # The oldest platform version line this build runs on (docs/profile-bundles.md).
     platform: ">=0.5"

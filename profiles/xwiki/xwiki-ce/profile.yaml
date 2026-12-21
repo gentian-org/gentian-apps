@@ -32,11 +32,13 @@ metadata:
     gentianos.io/profile-name: xwiki-ce
     gentianos.io/profile-family: xwiki
     gentianos.io/profile-edition: ce
+  annotations:
+    gentianos.io/upstream-none: "an upstream Helm chart (xwiki from https://xwiki-contrib.github.io/xwiki-helm) and extensions from Maven; scripts/upstream.py follows neither yet"
 spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.2"
+  version: "0.5.3-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
