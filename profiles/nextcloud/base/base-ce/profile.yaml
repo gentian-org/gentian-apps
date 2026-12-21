@@ -21,17 +21,18 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.15-dev"
+  version: "0.5.16-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
-  # proposes each release once it is a week old, with its checksum. It follows
-  # one major: a new major of an app is made for a newer Nextcloud.
+  # proposes each release once it is a week old, with its checksum. Nextcloud
+  # follows one major, since it upgrades one major at a time; each app staged
+  # in the image moves to the newest release in its series that runs on it.
   upstream:
     - name: nextcloud
       source: oci
       repository: docker.io/library/nextcloud
       versionFile: images/nextcloud/versions.env
       key: NEXTCLOUD_VERSION
-      series: 33.x
+      series: 34.x
       checksum: digest
       checksumKey: NEXTCLOUD_DIGEST
       maintainer: brandli
