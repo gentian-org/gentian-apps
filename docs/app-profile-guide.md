@@ -147,6 +147,16 @@ spec:
 - **`requires.platform`** is the oldest platform version line the bundle runs
   on. Raise it when the profile uses a field a newer line introduced, and
   vendor that line's CRDs under `contracts/platform/` first.
+- **`upgrade.from`** is for an app that upgrades its data one step at a time,
+  such as Nextcloud, which refuses data more than one major release behind
+  its own: `">=<version>"`, the oldest version of this profile an install must
+  have run before this build may run. A cluster moves an install that is
+  further behind through the builds in between, so keep each of them as a
+  step: commit the bundle exactly as it was published (from the catalog site,
+  `profiles/<name>.yaml`) as `steps/<name>/<version>.yaml`. The catalog
+  build publishes it at `profiles/<name>/<sha256>.yaml` and lists it under the
+  entry's `steps`. Raise `upgrade.from` in the same change that moves the app
+  past the version an older install cannot skip.
 
 ### 3.2 Declare only what the app needs
 
