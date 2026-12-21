@@ -21,7 +21,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.14-dev"
+  version: "0.5.15-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum. It follows
   # one major: a new major of an app is made for a newer Nextcloud.
@@ -597,8 +597,9 @@ spec:
     #
     # Only the guest pages and what they call: the call and its chat, a share's
     # files and preview, the text editor and viewers a share opens in, avatars,
-    # and the scripts, styles and images the pages load. No sign-in page, no
-    # files of a person, no admin. Collabora is not published here.
+    # the scripts, styles and images the pages load, and the scripts and styles
+    # of other apps' link previews. No sign-in page, no files of a person, no
+    # admin. Collabora is not published here.
     - name: guests
       surface: perimeter
       authMode: none
@@ -630,6 +631,17 @@ spec:
         - /apps/theming
         - /index.php/apps/theming
         - /custom_apps/spreed
+        # The widgets that preview a link to another app in a chat: a guest
+        # page loads the scripts and styles of each of these the workspace
+        # has, and nothing else of those apps is published here.
+        - /custom_apps/calendar/css
+        - /custom_apps/calendar/js
+        - /custom_apps/collectives/css
+        - /custom_apps/collectives/js
+        - /custom_apps/deck/css
+        - /custom_apps/deck/js
+        - /custom_apps/richdocuments/css
+        - /custom_apps/richdocuments/js
         - /index.php/apps/files/preview-service-worker.js
       # A guest's session is Nextcloud's own: the name a guest chose in a
       # call, a share's password once entered. These cookies pass on the paths
