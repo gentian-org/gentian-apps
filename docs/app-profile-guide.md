@@ -394,6 +394,21 @@ A GitHub version is pinned bare, without the tag's `v`; an image is pinned by it
 is. What stands around the three numbers of an image tag is kept: a pin of
 `1.7.7-apache-nonroot` follows only tags that end in `-apache-nonroot`.
 
+**A release line that is a branch.** Some upstreams start a new line as a branch and tag
+nothing on it: Odoo's OCB has `19.0` and `20.0`. No entry can follow that, so the profile
+names the line it is on in an annotation, `owner/name@line`:
+
+```yaml
+metadata:
+  annotations:
+    gentianos.io/upstream-line: OCA/OCB@19.0
+```
+
+`upstream.py report` lists the repository's branches of the same shape and shows a newer
+line on the dashboard as breaking. Nothing moves to it on its own: a new line is a
+migration, and the person who does it changes the annotation with it. The annotation is
+the catalog's, not the platform's schema.
+
 **To add an entry:**
 
 1. **Pin first.** The version has one place (§4.6, [releasing.md](releasing.md#where-a-version-is-written)),
