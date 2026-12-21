@@ -769,6 +769,10 @@ jobs:
       # keys that exist (scripts/upstream.py, docs/releasing.md).
       - name: Validate upstream sources
         run: python3 scripts/upstream.py check
+      # An app staged in Nextcloud's image moves only to a release that runs on
+      # the Nextcloud the image pins (#546).
+      - name: Test the upstream updater
+        run: python3 scripts/test-upstream.py
       - name: Validate backup contract
         run: python3 scripts/validate-backup-spec.py
       - name: Customization debt report

@@ -434,7 +434,8 @@ One entry of each kind:
       checksum: upstream-checksum-file
       checksumKey: CRAFT_WEB_SHA256
       maintainer: brandli
-    # A release asset hashed here; one major only.
+    # A release asset hashed here; one major only, and only releases that run
+    # on the pinned Nextcloud.
     - name: nextcloud-calendar
       source: github-releases
       repository: nextcloud-releases/calendar
@@ -482,6 +483,11 @@ One entry of each kind:
   and which are parts of it.
 - Two entries of one `versions.env` that are the same release (a source tag and the image
   built from it) are moved together, or neither is.
+- An app staged in Nextcloud's image (an entry of the `versions.env` that pins
+  `docker.io/library/nextcloud`) moves to the newest release in its `series` that runs on
+  the Nextcloud version the update leaves pinned, as Nextcloud's app store lists it, and old
+  enough. Where the release it pins does not run there, that is a step back, said so in the
+  report. Nextcloud itself follows one major (`series`), as it upgrades one major at a time.
 - The chart packaged beside the image, or the chart whose `values.yaml` holds the pin, gets
   a new patch version.
 - A copy of an upstream image in the profile, for a Job that runs the app's image, moves with

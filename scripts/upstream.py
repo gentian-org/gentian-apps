@@ -45,6 +45,7 @@ signed in to push the branch and open the pull request.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -465,6 +466,105 @@ def render(chosen: list[dict], out: pathlib.Path, exact: dict[str, str] | None =
         (out / f"{entry['family']}--{entry['name']}.yaml").write_text(yaml.safe_dump(doc, sort_keys=False, width=1000))
 
 
+# ── Apps that run on a server ──────────────────────────────────────────────
+#
+# Some entries are apps of a server another entry of the same version file
+# pins: Nextcloud's apps, staged in its image. Each release of such an app
+# runs on a range of server versions, and a minor release may drop one, so
+# following an app's own series alone can stage a release the pinned server
+# refuses to enable (#546). Such an app moves to the newest release that runs
+# on the server as this run leaves it, within its series and old enough; if
+# the release it pins no longer runs there, that is a step down.
+
+NEXTCLOUD = "docker.io/library/nextcloud"
+NEXTCLOUD_APPS = "https://apps.nextcloud.com/api/v1/platform/{version}/apps.json"
+AGE = re.compile(r"^(\d+)([smhdw])$")
+
+
+def in_series(version: str, series: str | None) -> bool:
+    """version is in series (18.x, 0.20.x), or there is none."""
+    if not series:
+        return True
+    return version.split(".")[: len(series.split(".")) - 1] == series.split(".")[:-1]
+
+
+def old_enough(created: str, min_age: str | None, now: datetime.datetime) -> bool:
+    """A release made at created is min_age (7d, 12h) old at now."""
+    if not min_age:
+        return True
+    m = AGE.match(min_age)
+    if not m:
+        raise SystemExit(f"--min-age {min_age!r} is not like 7d or 12h")
+    seconds = int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[m.group(2)]
+    made = datetime.datetime.fromisoformat(created.replace("Z", "+00:00"))
+    return (now - made).total_seconds() >= seconds
+
+
+def stable(version: str) -> bool:
+    return bool(re.fullmatch(r"\d+\.\d+\.\d+", version))
+
+
+def newest_that_runs(releases: list[dict], series: str | None, min_age: str | None, now: datetime.datetime) -> str:
+    """Of an app's releases that run on the server ({version, created}), the
+    newest stable one in series and old enough; "" if there is none."""
+    fit = [
+        r["version"]
+        for r in releases
+        if stable(r["version"]) and in_series(r["version"], series) and old_enough(r["created"], min_age, now)
+    ]
+    return max(fit, key=core_key, default="")
+
+
+def nextcloud_apps(server: str, cache: dict[str, dict]) -> dict[str, list[dict]]:
+    """Per app id, its releases that run on Nextcloud server, as Nextcloud's
+    app store lists them for that version."""
+    if server not in cache:
+        with fetch(NEXTCLOUD_APPS.format(version=server)) as res:
+            apps = json.load(res)
+        cache[server] = {
+            a["id"]: [{"version": r["version"], "created": r["created"]} for r in a.get("releases") or []
+                      if not r.get("isNightly")]
+            for a in apps
+        }
+    return cache[server]
+
+
+def keep_to_server(rows: list[dict], min_age: str | None, lookup=nextcloud_apps, now: datetime.datetime | None = None) -> None:
+    """Moves each app row's due to the newest release that runs on its
+    server, as the server row leaves it."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    cache: dict[str, dict] = {}
+    for server in [r for r in rows if r["entry"]["source"] == "oci" and r["entry"]["repository"] == NEXTCLOUD]:
+        version = server["due"] if is_due(server) and not server["entry"].get("hold") else server["pinned"]
+        apps = [
+            r for r in rows
+            if r is not server and r["entry"]["versionFile"] == server["entry"]["versionFile"]
+            and r["entry"]["source"].startswith("github-")
+        ]
+        if not apps:
+            continue
+        try:
+            store = lookup(version, cache)
+        except (OSError, ValueError) as err:
+            for r in apps:
+                r["due"], r["waits"] = "", f"which releases run on Nextcloud {version} was not read: {err}"
+            continue
+        for r in apps:
+            e = r["entry"]
+            if e.get("hold"):
+                continue
+            app = e["repository"].split("/", 1)[1]
+            best = newest_that_runs(store.get(app, []), e.get("series"), min_age, now)
+            want = r["due"] or r["pinned"]
+            runs = {x["version"] for x in store.get(app, [])}
+            if not best:
+                r["due"], r["waits"] = "", f"no release in {e.get('series') or 'any series'} runs on Nextcloud {version}"
+            elif want not in runs or core_key(best) < core_key(want):
+                r["due"] = best
+            r["down"] = r["pinned"] not in runs
+            r["server"] = f"Nextcloud {version}"
+
+
 # ── Running updatecli ──────────────────────────────────────────────────────
 
 
@@ -548,6 +648,7 @@ def survey(chosen: list[dict], min_age: str | None) -> list[dict]:
                 "waits": "",
             }
         )
+    keep_to_server(rows, min_age)
     by_name = {pipeline_name(r["entry"]): r for r in rows}
     for group in lockstep(chosen):
         members = [by_name[pipeline_name(e)] for e in group]
@@ -558,8 +659,17 @@ def survey(chosen: list[dict], min_age: str | None) -> list[dict]:
     return rows
 
 
+def core_key(version: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in version.split("."))
+
+
 def is_due(row: dict) -> bool:
-    return bool(row["due"]) and row["due"] != row["pinned"]
+    """A newer release is due; an older one only where the pinned release no
+    longer runs on its server (keep_to_server). A release newer than the one
+    old enough to adopt is no reason to go back to that one."""
+    if not row["due"] or row["due"] == row["pinned"]:
+        return False
+    return row.get("down", False) or core_key(row["due"]) > core_key(row["pinned"])
 
 
 # ── What follows from a moved pin ──────────────────────────────────────────
@@ -759,14 +869,18 @@ def dashboard(rows: list[dict], min_age: str) -> str:
             status = f"held: {e['hold']['reason']}"
         elif r["waits"]:
             status = f"waits: {r['waits']}"
-        elif r["newest"] == r["pinned"]:
-            status = "current"
+        elif is_due(r) and core_key(r["due"]) < core_key(r["pinned"]):
+            status = f"due back: {r['pinned']} does not run on {r['server']}"
         elif is_due(r):
             status = "update due" + (" (breaking)" if breaking(e, r["pinned"], r["due"]) else "")
+        elif r["newest"] == r["pinned"]:
+            status = "current"
         else:
             status = "newer, not due yet"
         if e.get("series"):
             status += f"; follows {e['series']}"
+        if r.get("server"):
+            status += f"; runs on {r['server']}"
         if ended := end_of_life(e, r["pinned"], ends):
             status += f"; {ended}"
         if r["moved"]:

@@ -18,13 +18,13 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.3"
+  version: "0.5.4-dev"
   requires:
     # The oldest platform version line this build runs on (docs/profile-bundles.md).
     platform: ">=0.5"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
-  # proposes each release once it is a week old, with its checksum. It follows
-  # one major: a new major of an app is made for a newer Nextcloud.
+  # proposes each release once it is a week old, with its checksum: the newest
+  # in its series that runs on the Nextcloud the image pins.
   upstream:
     - name: nextcloud-richdocuments
       source: github-releases
@@ -32,7 +32,7 @@ spec:
       asset: richdocuments-v{version}.tar.gz
       versionFile: images/nextcloud/versions.env
       key: RICHDOCUMENTS_VERSION
-      series: 10.x
+      series: 11.x
       checksum: sha256-of-asset
       checksumKey: RICHDOCUMENTS_SHA256
       maintainer: brandli
