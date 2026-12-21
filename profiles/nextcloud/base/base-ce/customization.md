@@ -86,9 +86,10 @@ the workspace's perimeter approver approves it (as `publicAppSession`), and not 
 that.
 
 - **Paths.** Only the guest pages and what they call: `/s` and `/call`, a share's public WebDAV
-  (`/public.php`), Talk's API, the text editor and viewers a share opens in, avatars, and the
-  scripts, styles and images the pages load. No sign-in page, no person's files, no
-  administration, no Collabora.
+  (`/public.php`), Talk's API, the text editor and viewers a share opens in, avatars, the
+  scripts, styles and images the pages load, and the scripts and styles of the widgets that
+  preview a link to Calendar, Collectives, Deck or Office in a chat. No sign-in page, no
+  person's files, no administration, no Collabora.
 - **Session.** A guest's session is Nextcloud's own: the name they chose in a call, a share's
   password once given. Its cookies pass on the entry's session paths, and no other cookie:
   `gentian_nc_session`, `oc_sessionPassphrase`, `__Host-nc_sameSiteCookielax` and

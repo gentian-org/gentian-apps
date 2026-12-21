@@ -28,6 +28,9 @@ const SHARE_HOST = `${GUESTS.subDomain}.${oidc.DOMAIN}`;
 const HOST = VALUES.nextcloud.host;
 const APP_PORT = 8080;
 const ALICE = { name: 'alice', password: 'Alice-e2e-Pw-0123456789' };
+// The apps whose widgets a guest page loads, published on the entry in their
+// css and js folders alone.
+const WIDGET_APPS = ['calendar', 'collectives', 'deck', 'richdocuments'];
 const SHARE_PASSWORD = 'Share-e2e-Pw-0123456789';
 
 const names = { app: 'guest-e2e-nextcloud' };
@@ -75,8 +78,20 @@ before(async () => {
     execFileSync('docker', ['exec', '-i', names.app, 'sh', '-c', 'cat > /var/www/html/config/gentian-proxy.config.php'],
         { input: VALUES.nextcloud.configs['gentian-proxy.config.php'], stdio: ['pipe', 'pipe', 'pipe'] });
     // Talk, as its add-on installs it: staged in the image, copied and enabled.
+    // And the apps whose widgets preview a link to them in a chat, so a guest
+    // page loads their scripts and styles as it does in a workspace that has
+    // them. Those Nextcloud refuses to enable here, one the image stages for
+    // another server version, are left out and named.
     setup.docker('exec', names.app, 'cp', '-a', '/usr/src/gentian-addons/spreed', '/var/www/html/custom_apps/');
     occ('app:enable', 'spreed');
+    for (const app of WIDGET_APPS) {
+        setup.docker('exec', names.app, 'cp', '-a', `/usr/src/gentian-addons/${app}`, '/var/www/html/custom_apps/');
+        try {
+            occ('app:enable', app);
+        } catch (err) {
+            console.log(`# ${app} not enabled: ${String(err.stdout || err.message).trim()}`);
+        }
+    }
 
     // What a person makes for guests: a call open to them, a share link, and
     // a share link with a password.
@@ -144,6 +159,15 @@ test('the entry is consistent: its session and redirect paths are published, and
     for (const p of GUESTS.redirectWithoutSession.paths) assert.ok(under(GUESTS.paths, p), `redirect path ${p} is not published`);
     assert.equal(GUESTS.redirectWithoutSession.from, WEB.name);
     assert.deepEqual(GUESTS.backend, WEB.backend);
+});
+
+test('of the apps whose widgets a guest page loads, only their scripts and styles are published', () => {
+    for (const app of WIDGET_APPS) {
+        const published = GUESTS.paths.filter((p) => p === `/custom_apps/${app}` || p.startsWith(`/custom_apps/${app}/`)).sort();
+        assert.deepEqual(published, [`/custom_apps/${app}/css`, `/custom_apps/${app}/js`], `${app}: ${published.join(', ')}`);
+        assert.ok(!under(GUESTS.paths, `/index.php/apps/${app}`), `${app}'s endpoints are published`);
+        assert.ok(!under(GUESTS.paths, `/apps/${app}`), `${app}'s endpoints are published`);
+    }
 });
 
 test('every script, style and image a guest page loads from its own host is published', async () => {
