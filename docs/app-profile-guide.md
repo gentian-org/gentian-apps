@@ -533,8 +533,9 @@ One entry of each kind:
 - A pin in a YAML file is changed on its own line, `<last part of key>: <value>`, so the
   file's comments and quotes stay; that line must be the only one of its kind, which `check`
   holds. A profile whose own pin or copy moved gets the next `spec.version`.
-- The profile keeps naming the released chart and the released `IMAGE_TAG` until someone
-  points it at the develop builds ([releasing.md](releasing.md#what-ci-publishes-from-where)).
+- The profile keeps naming the released chart and the released `IMAGE_TAG` until the update is
+  merged; then a pull request points it at the develop builds Apps CI published for the update
+  ([releasing.md](releasing.md#upstream-updates)).
 
 **Security findings come from the same entries.** Every night each pinned image is scanned and
 each GitHub source is matched against its repository's advisories; a newer release in the

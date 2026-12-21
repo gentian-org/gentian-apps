@@ -120,7 +120,24 @@ newer line as breaking and never moved. A source with a `hold` is reported with 
 updated. The workflow pushes and opens the pull request as the GitHub App
 `gentian-upstream-updates` (variable `UPSTREAM_APP_ID`, secret `UPSTREAM_APP_PRIVATE_KEY`), so
 Apps CI runs on it as on any pull request. A profile on `develop` keeps pinning its released chart and the
-released `IMAGE_TAG`; it moves to the new ones as for any chart or image change (above).
+released `IMAGE_TAG` until the update is merged; then `.github/workflows/upstream-builds.yaml` points it at
+the builds (below).
+
+Once Apps CI has published the builds of a merged update, from `upstream/updates` or
+`upstream/security`, `scripts/upstream.py builds` points every profile that names a chart the
+update changed, or an image built from a `versions.env` it changed, at that commit's builds: the
+chart at `<version>-develop.<sha7>`, the image at `develop-<sha7>`, and the profile's
+`spec.version` at the next `-dev` number. It checks that the registry holds each build first,
+and leaves a profile already on the build of a later commit. The pull request comes from the
+branch `upstream/builds`, opened by the same GitHub App. By hand, for any commit of `develop`:
+
+```bash
+gh workflow run upstream-builds.yaml -f commit=<sha>
+python3 scripts/upstream.py builds --commit <sha>    # locally: prints what it would change
+```
+
+As for any develop build, the profile goes back to the released chart and `IMAGE_TAG` before
+`develop` is merged into `main`.
 
 The dashboard marks a source whose pinned tag upstream has moved: the checksum upstream
 gives for the pinned version is no longer the pinned one. For an image that is a rebuild of
