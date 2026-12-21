@@ -11,10 +11,12 @@ name: Upstream
 #                    request started by hand takes a release as soon as it is
 #                    out: a person chose to.
 #
-# A pull request opened with this workflow's token starts no workflow of its
-# own (GitHub's rule against loops), so upstream.py starts Apps CI on its
-# branch once it has pushed: the checks land on the branch's head, which is
-# what the pull request shows and its branch rules require.
+# The pull request is pushed and opened as the GitHub App
+# gentian-upstream-updates (its ID in the variable UPSTREAM_APP_ID, its key in
+# the secret UPSTREAM_APP_PRIVATE_KEY; contents and pull requests write, on
+# this repository only). With this workflow's own token GitHub would start no
+# workflow for it (its rule against loops), and Apps CI, whose gate the branch
+# rules require, would not run on the pull request.
 
 on:
   schedule:
@@ -46,25 +48,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-      actions: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          ref: develop
-
-      - name: Install updatecli
-        uses: updatecli/updatecli-action@61b386bb42dc7da99f679617a8139e0f167172df  # v3.13.0
-        with:
-          version: v0.126.0
-
-      - name: Install PyYAML
-        run: pip install pyyaml
-
-      - name: The label of the issue and the pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh label create upstream-update --color 0e8a16 --description "Upstream releases for the catalog (scripts/upstream.py)" --force
-
       - name: What to do
         id: mode
         env:
@@ -83,6 +67,36 @@ jobs:
           echo "mode=${mode}" >> "$GITHUB_OUTPUT"
           echo "age=${age}" >> "$GITHUB_OUTPUT"
 
+      - name: The App's token
+        id: app
+        if: steps.mode.outputs.mode == 'pull-request'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
+        with:
+          app-id: ${{ vars.UPSTREAM_APP_ID }}
+          private-key: ${{ secrets.UPSTREAM_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # The branch is pushed with the token the checkout keeps: the App's for
+      # a pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: develop
+          token: ${{ steps.app.outputs.token || github.token }}
+
+      - name: Install updatecli
+        uses: updatecli/updatecli-action@61b386bb42dc7da99f679617a8139e0f167172df  # v3.13.0
+        with:
+          version: v0.126.0
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: The label of the issue and the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh label create upstream-update --color 0e8a16 --description "Upstream releases for the catalog (scripts/upstream.py)" --force
+
       - name: Report
         if: steps.mode.outputs.mode == 'report'
         env:
@@ -94,10 +108,16 @@ jobs:
       - name: Pull request
         if: steps.mode.outputs.mode == 'pull-request'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
           APPS: ${{ inputs.apps }}
           AGE: ${{ steps.mode.outputs.age }}
         run: |
+          # The commit is the App's, under its bot account.
+          id=$(gh api "users/${SLUG}[bot]" --jq .id)
+          export GIT_AUTHOR_NAME="${SLUG}[bot]" GIT_COMMITTER_NAME="${SLUG}[bot]"
+          export GIT_AUTHOR_EMAIL="${id}+${SLUG}[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_EMAIL="${GIT_AUTHOR_EMAIL}"
           # shellcheck disable=SC2086
           python3 scripts/upstream.py pull-request --apps "${APPS}" ${AGE}

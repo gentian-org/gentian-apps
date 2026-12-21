@@ -115,8 +115,9 @@ version file whose version `IMAGE_TAG` starts with.
 
 An update that breaks by the source's `scheme` is named in the title: a new major, and with
 `semver-0` also a new 0.x minor. A source with a `hold` is reported with its reason and never
-updated. The workflow starts Apps CI on the pull request's branch, since a pull request it opens
-starts no workflow itself. A profile on `develop` keeps pinning its released chart and the
+updated. The workflow pushes and opens the pull request as the GitHub App
+`gentian-upstream-updates` (variable `UPSTREAM_APP_ID`, secret `UPSTREAM_APP_PRIVATE_KEY`), so
+Apps CI runs on it as on any pull request. A profile on `develop` keeps pinning its released chart and the
 released `IMAGE_TAG`; it moves to the new ones as for any chart or image change (above).
 
 The dashboard marks a source whose pinned tag upstream has moved: the checksum upstream

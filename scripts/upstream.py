@@ -39,7 +39,9 @@ every chart whose image or values changed.
   --root DIR       the catalog's checkout; this script's own by default.
 
 GITHUB_TOKEN is read for GitHub's API; pull-request also needs git and gh
-signed in to push the branch and open the pull request.
+signed in to push the branch and open the pull request, and commits as git's
+configured user. Apps CI runs on the pull request only when it is not opened
+with a workflow's own token (the workflow uses a GitHub App's).
 """
 
 from __future__ import annotations
@@ -976,15 +978,7 @@ def pull_request(rows: list[dict], followed: list[str]) -> None:
     changed = [line[3:] for line in git("status", "--porcelain").splitlines()]
     git("switch", "-C", BRANCH)
     git("add", "--", *changed)
-    git(
-        "-c",
-        "user.name=github-actions[bot]",
-        "-c",
-        "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-        "commit",
-        "-m",
-        "chore(upstream): update to upstream releases",
-    )
+    git("commit", "-m", "chore(upstream): update to upstream releases")
     git("push", "--force", "origin", BRANCH)
     text = "\n".join(body)
     listed = subprocess.run(
@@ -1017,12 +1011,6 @@ def pull_request(rows: list[dict], followed: list[str]) -> None:
             cwd=REPO,
             check=True,
         )
-    # A pull request opened with a workflow's token starts no workflow of its
-    # own (GitHub's rule against loops): Apps CI is started on the branch, so
-    # its checks land on the head the pull request shows.
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        subprocess.run(["gh", "workflow", "run", "apps-ci.yaml", "--ref", BRANCH], cwd=REPO, check=True)
-        print(f"Apps CI started on {BRANCH}")
 
 
 def main() -> int:
