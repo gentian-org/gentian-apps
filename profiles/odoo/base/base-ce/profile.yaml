@@ -19,6 +19,10 @@ metadata:
     # which did not need it either.
     gentianos.io/deployment-role: base
     gentianos.io/portal-auth-mode: oidc
+    # The Odoo line this profile runs: OCB's branch, which charts/odoo's image
+    # is built from (gentian-org/ocb). Upstream starts a line as a branch and
+    # tags nothing; scripts/upstream.py reports a newer one (docs §4.8).
+    gentianos.io/upstream-line: OCA/OCB@19.0
 spec:
   # What the roles of Odoo itself are called inside it, as group XML ids. A
   # person with any role on Odoo is an internal user; its administrator holds
@@ -36,7 +40,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.15"
+  version: "0.5.16-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half

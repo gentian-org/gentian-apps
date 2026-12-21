@@ -114,7 +114,8 @@ built from and the upstream image it is put on, for instance. They are the entri
 version file whose version `IMAGE_TAG` starts with.
 
 An update that breaks by the source's `scheme` is named in the title: a new major, and with
-`semver-0` also a new 0.x minor. A source with a `hold` is reported with its reason and never
+`semver-0` also a new 0.x minor. A profile on a release line that is a branch (`gentianos.io/upstream-line`, Odoo) is shown a
+newer line as breaking and never moved. A source with a `hold` is reported with its reason and never
 updated. The workflow pushes and opens the pull request as the GitHub App
 `gentian-upstream-updates` (variable `UPSTREAM_APP_ID`, secret `UPSTREAM_APP_PRIVATE_KEY`), so
 Apps CI runs on it as on any pull request. A profile on `develop` keeps pinning its released chart and the

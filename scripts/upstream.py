@@ -35,6 +35,14 @@ every chart whose image or values changed.
                    title.
   verify           prints the checksum of one release (used by the manifests).
 
+A profile may also name the release line it is on, where upstream starts a
+line as a branch and tags nothing (Odoo: OCA/OCB's 19.0, 20.0):
+
+  gentianos.io/upstream-line: OCA/OCB@19.0
+
+report shows a newer line of that repository as breaking. Nothing moves to it
+here: a new line is a migration a person does.
+
   --apps a,b       only the profiles of these families (wordcraft, nextcloud).
   --root DIR       the catalog's checkout; this script's own by default.
 
@@ -75,6 +83,8 @@ SERIES = re.compile(r"^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?\.x$")
 TAG = re.compile(r"^(?P<prefix>v?)(?P<core>\d+\.\d+\.\d+)(?P<suffix>(?:[-+.][0-9A-Za-z.+-]+)?)$")
 IMAGE_REF = re.compile(r"^(?P<repo>[^@\s]+/[^@:\s]+):(?P<tag>[^@:/\s]+)(?:@(?P<digest>sha256:[0-9a-f]{64}))?$")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+LINE_ANNOTATION = "gentianos.io/upstream-line"
+LINE = re.compile(r"^(?P<repo>[^/\s@]+/[^/\s@]+)@(?P<line>\d+(?:\.\d+)*)$")
 HEX = {"sha256-of-asset": 64, "upstream-checksum-file": 64, "commit": 40}
 KINDS = {"github-releases", "github-tags", "oci", "helm"}
 CHECKSUMS = {"sha256-of-asset", "upstream-checksum-file", "cosign", "digest", "commit"}
@@ -144,17 +154,55 @@ def pinned(entry: dict) -> dict:
 # ── Reading the entries ────────────────────────────────────────────────────
 
 
-def entries(apps: set[str] | None = None) -> list[dict]:
-    """Every spec.upstream entry, with the profile it is in and its family."""
+def profiles(apps: set[str] | None = None) -> list[tuple[pathlib.Path, dict, str]]:
+    """Every profile, with its family; only those of apps when given."""
     out = []
     for path in sorted(REPO.glob("profiles/**/profile.yaml")):
         doc = yaml.safe_load(path.read_text()) or {}
         family = ((doc.get("metadata") or {}).get("labels") or {}).get("gentianos.io/profile-family") or path.parts[-3]
-        if apps and family not in apps:
-            continue
+        if not apps or family in apps:
+            out.append((path, doc, family))
+    return out
+
+
+def entries(apps: set[str] | None = None) -> list[dict]:
+    """Every spec.upstream entry, with the profile it is in and its family."""
+    out = []
+    for path, doc, family in profiles(apps):
         for entry in (doc.get("spec") or {}).get("upstream") or []:
             out.append({**entry, "profile": doc["metadata"]["name"], "family": family, "path": path})
     return out
+
+
+def release_lines(apps: set[str] | None = None) -> list[dict]:
+    """Every profile's gentianos.io/upstream-line: the repository, and the
+    line (branch) the profile is on."""
+    out = []
+    for path, doc, family in profiles(apps):
+        raw = ((doc.get("metadata") or {}).get("annotations") or {}).get(LINE_ANNOTATION)
+        if raw is None:
+            continue
+        found = LINE.match(str(raw).strip())
+        out.append(
+            {
+                "raw": str(raw),
+                "repository": found.group("repo") if found else "",
+                "line": found.group("line") if found else "",
+                "profile": doc["metadata"]["name"],
+                "family": family,
+                "path": path,
+            }
+        )
+    return out
+
+
+def line_problems(line: dict) -> list[str]:
+    if line["line"]:
+        return []
+    return [
+        f"{line['path'].relative_to(REPO)}: {LINE_ANNOTATION} {line['raw']!r} is not owner/name@line, "
+        "such as OCA/OCB@19.0"
+    ]
 
 
 def copy_of(repository: str) -> str:
@@ -625,6 +673,8 @@ def survey(chosen: list[dict], min_age: str | None) -> list[dict]:
     """Per entry: pinned, newest, newest old enough, and whether upstream
     still gives the pinned checksum; through updatecli dry runs."""
     rows = []
+    if not chosen:
+        return rows
     live = [e for e in chosen if not e.get("hold")]
     with tempfile.TemporaryDirectory() as tmp:
         newest_dir, due_dir = pathlib.Path(tmp, "newest"), pathlib.Path(tmp, "due")
@@ -659,6 +709,27 @@ def survey(chosen: list[dict], min_age: str | None) -> list[dict]:
             for m in members:
                 m["due"], m["waits"] = "", f"one release, not at one version yet ({said})"
     return rows
+
+
+def newer_lines(line: dict) -> dict:
+    """The branches of a line's repository that are lines of the same shape
+    (19.0: two numbers), and the newest of them."""
+    try:
+        listed = subprocess.run(
+            ["git", "ls-remote", "--heads", f"https://github.com/{line['repository']}.git"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=120,
+        ).stdout
+    except (subprocess.SubprocessError, OSError) as err:
+        return {"line": line, "newest": "", "error": str(err)[:80]}
+    shape = len(line["line"].split("."))
+    names = [ref.rsplit("refs/heads/", 1)[-1] for ref in listed.split()]
+    found = [n for n in names if re.fullmatch(r"\d+(?:\.\d+)*", n) and len(n.split(".")) == shape]
+    if not found:
+        return {"line": line, "newest": "", "error": f"no branch like {line['line']}"}
+    return {"line": line, "newest": max(found, key=core_key), "error": ""}
 
 
 def core_key(version: str) -> tuple[int, ...]:
@@ -849,7 +920,7 @@ def end_of_life(entry: dict, version: str, cache: dict[str, list]) -> str:
     return f"{line['name']} ends {line['eolFrom']}" if line.get("eolFrom") else ""
 
 
-def dashboard(rows: list[dict], min_age: str) -> str:
+def dashboard(rows: list[dict], min_age: str, on_lines: list[dict] | None = None) -> str:
     ends: dict[str, list] = {}
     lines = [
         "What the catalog pins, against what upstream has released. Written by "
@@ -892,6 +963,20 @@ def dashboard(rows: list[dict], min_age: str) -> str:
         lines.append(
             f"| {e['family']} | {e['name']}, {source_link(e)} | {r['pinned']} | {newest} | {due} | {status} "
             f"| {e['maintainer']} |"
+        )
+    for r in sorted(on_lines or [], key=lambda r: r["line"]["family"]):
+        line = r["line"]
+        base = f"https://github.com/{line['repository']}"
+        if r["error"]:
+            status = f"not read: {r['error']}"
+        elif core_key(r["newest"]) > core_key(line["line"]):
+            status = f"**new line {r['newest']}** (breaking): moving to it is a migration a person does"
+        else:
+            status = "current line"
+        newest = f"[{r['newest']}]({base}/tree/{r['newest']})" if r["newest"] else "?"
+        lines.append(
+            f"| {line['family']} | line, [{line['repository']}]({base}) | {line['line']} | {newest} | — "
+            f"| {status} | — |"
         )
     return "\n".join(lines) + "\n"
 
@@ -1029,22 +1114,25 @@ def main() -> int:
     REPO = pathlib.Path(args.root).resolve()
     apps = {a.strip() for a in args.apps.split(",") if a.strip()} or None
     chosen = entries(apps)
+    on = release_lines(apps)
 
-    errors = [p for e in chosen for p in problems(e)]
-    if apps and not chosen:
-        errors.append(f"no profile of {sorted(apps)} declares spec.upstream")
+    errors = [p for e in chosen for p in problems(e)] + [p for line in on for p in line_problems(line)]
+    if apps and not chosen and not on:
+        errors.append(f"no profile of {sorted(apps)} declares spec.upstream or {LINE_ANNOTATION}")
     if errors:
         print("spec.upstream errors:\n", file=sys.stderr)
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
     if args.mode == "check":
-        profiles = len({e["profile"] for e in chosen})
-        print(f"spec.upstream: {len(chosen)} source(s) in {profiles} profile(s), each one this script can follow")
+        count = len({e["profile"] for e in chosen})
+        print(f"spec.upstream: {len(chosen)} source(s) in {count} profile(s), each one this script can follow")
+        if on:
+            print(f"{LINE_ANNOTATION}: {len(on)} profile(s) on a release line")
         return 0
     min_age = None if args.any_age else args.min_age
     if args.mode == "report":
-        text = dashboard(survey(chosen, min_age), args.min_age)
+        text = dashboard(survey(chosen, min_age), args.min_age, [newer_lines(line) for line in on])
         if args.issue:
             write_issue(text)
         else:
