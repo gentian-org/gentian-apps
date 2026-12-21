@@ -42,6 +42,13 @@ every chart whose image or values changed.
                    scanning; --apply writes the releases that fix one, of any
                    age; --pull-request also opens their pull request from the
                    branch upstream/security.
+  builds           --commit SHA: points every profile that names a chart
+                   SHA changed, or an image built from a versions.env it
+                   changed, at SHA's develop builds (<version>-develop.<sha7>,
+                   develop-<sha7>), once the registry holds them; a profile on
+                   the build of a later commit stays. Prints what it would do;
+                   --apply writes it, --pull-request opens it from the branch
+                   upstream/builds.
   verify           prints the checksum of one release (used by the manifests).
 
 A profile may also name the release line it is on, where upstream starts a
@@ -1360,6 +1367,177 @@ def security_pull_request(findings: list[dict], moves: list[tuple[dict, str]], f
     open_pull_request(SECURITY_BRANCH, title, "\n".join(body), message)
 
 
+# ── Develop builds: profiles on what a merged update built ─────────────────
+#
+# A profile on develop names a released chart and image until it is pointed at
+# a develop build (docs/releasing.md). Once Apps CI has published the builds of
+# a merged update, every profile that names a chart the update changed, or an
+# image built from a versions.env it changed, is pointed at that commit's
+# builds: the chart at <version>-develop.<sha7>, the image at develop-<sha7>.
+
+BUILDS_BRANCH = "upstream/builds"
+OWN_CHARTS = "oci://ghcr.io/gentian-org/charts"
+OWN_IMAGES = "ghcr.io/gentian-org/"
+DEVELOP_CHART = re.compile(r"-develop\.([0-9a-f]{7})$")
+DEVELOP_IMAGE = re.compile(r"^develop-([0-9a-f]{7})$")
+
+
+def validator(name: str):
+    """One of the validators beside this script, as a module: they know
+    where a profile names charts and images, and how CI builds them."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), pathlib.Path(__file__).parent / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def built_by(commit: str) -> tuple[dict[str, str], set[str]]:
+    """What a commit changed: its charts, by name with their version at that
+    commit, and the images built from a versions.env it changed."""
+    files = git("diff", "--name-only", f"{commit}~1", commit).split()
+    charts = {}
+    for pattern in ("charts/*/Chart.yaml", "images/*/chart/Chart.yaml", "apps/*/chart/Chart.yaml"):
+        for path in REPO.glob(pattern):
+            folder = str(path.parent.relative_to(REPO))
+            if any(f.startswith(folder + "/") for f in files):
+                meta = yaml.safe_load(git("show", f"{commit}:{path.relative_to(REPO)}")) or {}
+                charts[str(meta["name"])] = str(meta["version"])
+    images = {name for _, name, versions in validator("validate-image-tags").image_builds() if versions in files}
+    return charts, images
+
+
+def later_build(sha7: str, commit: str) -> bool:
+    """sha7 is commit, or a commit after it: a profile on it stays."""
+    found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{sha7}^{{commit}}"], cwd=REPO,
+                           capture_output=True, text=True, check=False)
+    if found.returncode:
+        return False
+    full = found.stdout.strip()
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, full], cwd=REPO, check=False).returncode == 0
+
+
+def tag_lines(lines: list[str], name: str, old: str) -> list[int]:
+    """The lines that hold the tag of the image gentian-org/<name> in a
+    chart-style map: `tag: old` in the same block as its `repository:` or
+    `name:`, at the same indentation."""
+    own = re.compile(
+        r"^(\s*)(?:repository|name):\s*[\"']?(?:ghcr\.io/)?gentian-org/" + re.escape(name) + r"[\"']?\s*(?:#.*)?$"
+    )
+    found = []
+    for i, line in enumerate(lines):
+        m = own.match(line)
+        if not m:
+            continue
+        indent = len(m.group(1))
+        tag = re.compile(rf"^ {{{indent}}}tag:\s*[\"']?{re.escape(old)}[\"']?\s*(?:#.*)?$")
+        for step in (-1, 1):
+            j = i + step
+            while 0 <= j < len(lines):
+                here = lines[j]
+                if here.strip() and not here.lstrip().startswith("#") and len(here) - len(here.lstrip()) < indent:
+                    break
+                if tag.match(here):
+                    found.append(j)
+                j += step
+    return sorted(set(found))
+
+
+def point_profile(path: pathlib.Path, commit: str, charts: dict[str, str], images: set[str]) -> tuple[list[str], list[str]]:
+    """Points one profile at commit's builds of charts and images. Returns
+    what it changed, and what it could not."""
+    from _artefacts import MISSING, chart_uses, image_exists, oci_chart, parse_image
+
+    tags = validator("validate-image-tags")
+    sha7 = commit[:7]
+    text = path.read_text()
+    spec = (yaml.safe_load(text) or {}).get("spec") or {}
+    lines = text.split("\n")
+    done, wrong = [], []
+    at = path.relative_to(REPO)
+    for where, chart, _ in chart_uses(spec):
+        name, old = str(chart.get("name") or ""), str(chart.get("version") or "")
+        if str(chart.get("repository") or "").rstrip("/") != OWN_CHARTS or name not in charts:
+            continue
+        new = f"{charts[name]}-develop.{sha7}"
+        was = DEVELOP_CHART.search(old)
+        if old == new or (was and later_build(was.group(1), commit)):
+            continue
+        if oci_chart(OWN_CHARTS, name, new, owned=True).state == MISSING:
+            wrong.append(f"{at}: chart {name} {new} is not in the registry")
+            continue
+        hits = [
+            i for i, line in enumerate(lines)
+            if re.match(rf"^(\s{{3,}})version:\s*[\"']?{re.escape(old)}[\"']?\s*(#.*)?$", line)
+        ]
+        if not hits:
+            wrong.append(f"{at}: {where}.version {old} is on no line of its own")
+            continue
+        for i in hits:
+            lines[i] = lines[i].replace(old, new, 1)
+        done.append(f"{at}: chart {name} {old} -> {new}")
+    seen = set()
+    for where, ref_text, _ in tags.profile_images(spec):
+        if not ref_text or "@" in ref_text or (where, ref_text) in seen:
+            continue
+        seen.add((where, ref_text))
+        ref = parse_image(ref_text)
+        full = f"{ref.registry}/{ref.repository}" if ref else ""
+        if not full.startswith(OWN_IMAGES) or full[len(OWN_IMAGES):] not in images:
+            continue
+        name, old, new = full[len(OWN_IMAGES):], ref.reference, f"develop-{sha7}"
+        was = DEVELOP_IMAGE.match(old or "")
+        if old == new or (was and later_build(was.group(1), commit)):
+            continue
+        if image_exists(parse_image(f"{full}:{new}"), owned=True).state == MISSING:
+            wrong.append(f"{at}: image {full}:{new} is not in the registry")
+            continue
+        whole = [i for i, line in enumerate(lines) if ref_text in line and not line.lstrip().startswith("#")]
+        hits = whole or tag_lines(lines, name, old)
+        if not hits:
+            wrong.append(f"{at}: {where} names {ref_text} on no line this can change")
+            continue
+        for i in hits:
+            lines[i] = lines[i].replace(ref_text, f"{full}:{new}") if whole else lines[i].replace(old, new, 1)
+        done.append(f"{at}: image {name} {old} -> {new}")
+    if done:
+        path.write_text("\n".join(lines))
+        done.append(f"{at}: spec.version {bump_profile(path)}")
+    return done, wrong
+
+
+def point_builds(commit: str) -> tuple[list[str], list[str]]:
+    """Points every profile at the builds of commit. Returns what changed
+    and what could not."""
+    commit = git("rev-parse", "--verify", f"{commit}^{{commit}}").strip()
+    charts, images = built_by(commit)
+    done, wrong = [], []
+    if not charts and not images:
+        return done, wrong
+    for path, _, _ in profiles():
+        changed, failed = point_profile(path, commit, charts, images)
+        done += changed
+        wrong += failed
+    return done, wrong
+
+
+def builds_pull_request(commit: str, done: list[str]) -> None:
+    sha7 = commit[:7]
+    body = [
+        f"The profiles on develop that name a chart or image changed by {commit}, pointed at the builds Apps CI "
+        f"published for it: a chart at `<version>-develop.{sha7}`, an image at `develop-{sha7}` "
+        "(`scripts/upstream.py builds`, docs/releasing.md).",
+        "",
+        *[f"- {line}" for line in done],
+        "",
+        "Every build named is in the registry. Review: check the app in a develop cluster. A profile goes back to "
+        "the released chart and image before develop is merged into main.",
+    ]
+    title = f"Profiles on the develop builds of {sha7}"
+    open_pull_request(BUILDS_BRANCH, title, "\n".join(body), f"chore(upstream): profiles on the develop builds of {sha7}")
+
+
 # ── Apply and pull request ─────────────────────────────────────────────────
 
 
@@ -1412,8 +1590,8 @@ def pull_request(rows: list[dict], followed: list[str]) -> None:
         "",
         *[f"- {line}" for line in followed],
         "",
-        "A profile on develop still pins its released chart; it is pointed at the new one as any chart change "
-        "is (docs/releasing.md).",
+        "A profile on develop still pins its released chart and image. Once this is merged and Apps CI has "
+        "published the builds, a pull request from upstream/builds points it at them (docs/releasing.md).",
         "",
         "Review: read the release notes of every breaking update, and check the app in a develop cluster.",
     ]
@@ -1491,21 +1669,43 @@ def security_mode(chosen: list[dict], args: argparse.Namespace) -> int:
     return 1 if errors else 0
 
 
+def builds_mode(args: argparse.Namespace) -> int:
+    if not args.commit:
+        sys.exit("builds needs --commit, the merged update")
+    commit = git("rev-parse", "--verify", f"{args.commit}^{{commit}}").strip()
+    if not (args.apply or args.pull_request):
+        charts, images = built_by(commit)
+        print(f"{commit[:7]} changed charts {sorted(charts)} and images {sorted(images)}")
+        before = git("status", "--porcelain")
+    done, wrong = point_builds(commit)
+    for line in done or ["no profile names a build this commit changed, or each is on it or a later one"]:
+        print(line)
+    for line in wrong:
+        print(f"not moved: {line}", file=sys.stderr)
+    if not (args.apply or args.pull_request) and done:
+        changed = [line[3:] for line in git("status", "--porcelain").splitlines() if line not in before.splitlines()]
+        git("checkout", "--", *changed)
+    elif args.pull_request and done:
+        builds_pull_request(commit, done)
+    return 1 if wrong else 0
+
+
 def main() -> int:
     global REPO
     if len(sys.argv) > 1 and sys.argv[1] == "verify":
         print(verify(*sys.argv[2:6]))
         return 0
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=["check", "report", "apply", "pull-request", "security"])
+    ap.add_argument("mode", choices=["check", "report", "apply", "pull-request", "security", "builds"])
     ap.add_argument("--apps", default="", help="comma-separated profile families")
     ap.add_argument("--min-age", default="7d", help="how old a release must be to be due (updatecli age)")
     ap.add_argument("--any-age", action="store_true", help="a release is due as soon as it is out")
     ap.add_argument("--issue", action="store_true", help="report: write the dashboard issue instead of printing")
     ap.add_argument("--root", default=str(REPO), help="the catalog's checkout")
     ap.add_argument("--sarif", default="", help="security: write the findings as SARIF to this file")
-    ap.add_argument("--apply", action="store_true", help="security: write the fixing releases into the working tree")
-    ap.add_argument("--pull-request", action="store_true", help="security: and open their pull request")
+    ap.add_argument("--apply", action="store_true", help="security, builds: write the changes into the working tree")
+    ap.add_argument("--pull-request", action="store_true", help="security, builds: and open their pull request")
+    ap.add_argument("--commit", default="", help="builds: the merged update whose develop builds profiles move to")
     args = ap.parse_args()
     REPO = pathlib.Path(args.root).resolve()
     apps = {a.strip() for a in args.apps.split(",") if a.strip()} or None
@@ -1541,6 +1741,8 @@ def main() -> int:
         sys.exit("a pull request starts from a clean working tree")
     if args.mode == "security":
         return security_mode(chosen, args)
+    if args.mode == "builds":
+        return builds_mode(args)
     rows, followed = apply(chosen, min_age)
     if not rows:
         print("nothing is due")
