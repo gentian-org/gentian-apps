@@ -1,0 +1,1296 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+apiVersion: gentianos.io/v1alpha1
+kind: ComponentProfile
+metadata:
+  name: nextcloud-base-ce
+  labels:
+    gentianos.io/profile-name: nextcloud-base-ce
+    gentianos.io/profile-family: nextcloud
+    gentianos.io/profile-edition: me
+  annotations:
+    # No kernel-egress-namespaces. Collabora is the pod that leaves the cluster
+    # network for the edge: opening a document, coolwsd fetches the settings
+    # assets richdocuments hands it, and those are absolute public URLs --
+    # https://nextcloud.${TENANT_DOMAIN}/apps/richdocuments/settings/... -- which
+    # resolve in-cluster to the gateway. That path is opened by
+    # requires.services.identity below, for every pod of this app, Collabora's
+    # included. The annotation that used to say so named the namespace the
+    # gateway ran in before the kernel was split up, and opened nothing since.
+    gentianos.io/portal-auth-mode: oidc
+spec:
+  classes:
+    - app
+  trustTier: certified
+  version: "0.5.17"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum. Nextcloud
+  # follows one major, since it upgrades one major at a time; each app staged
+  # in the image moves to the newest release in its series that runs on it.
+  upstream:
+    - name: nextcloud
+      source: oci
+      repository: docker.io/library/nextcloud
+      versionFile: images/nextcloud/versions.env
+      key: NEXTCLOUD_VERSION
+      series: 34.x
+      checksum: digest
+      checksumKey: NEXTCLOUD_DIGEST
+      maintainer: brandli
+    - name: nextcloud-user-oidc
+      source: github-releases
+      repository: nextcloud-releases/user_oidc
+      asset: user_oidc-v{version}.tar.gz
+      versionFile: images/nextcloud/versions.env
+      key: USER_OIDC_VERSION
+      series: 8.x
+      checksum: sha256-of-asset
+      checksumKey: USER_OIDC_SHA256
+      maintainer: brandli
+  package:
+    # Requests per tenant size, merged over extraValues: small is what
+    # extraValues and the chart state; medium doubles the CPU and takes half
+    # as much memory again, large four times the CPU and twice the memory.
+    # A limit is raised only where the larger request would not fit under it.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: 500m
+            memory: 768Mi
+          limits:
+            memory: 1152Mi
+        collabora:
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1152Mi
+      large:
+        resources:
+          requests:
+            cpu: '1'
+            memory: 1Gi
+          limits:
+            memory: 1536Mi
+            cpu: '2'
+        collabora:
+          resources:
+            requests:
+              cpu: 400m
+              memory: 1536Mi
+            limits:
+              memory: 2304Mi
+    chart:
+      repository: https://nextcloud.github.io/helm/
+      name: nextcloud
+      version: 9.0.4
+  # Collabora chroots its document jails, so it needs these three. The
+  # cluster-side allowlist in gentian-deployments already grants them to this
+  # profile.
+  #
+  # gentian-require-seccomp specifically: coolmount bind-mounts Collabora's
+  # systemplate into each new document jail, and RuntimeDefault's seccomp
+  # filter blocks the mount() syscall outright — independent of the
+  # capabilities below, seccomp is checked first. Without it Collabora falls
+  # back to copying that folder on every single document open, which is the
+  # slow path its own chart explicitly warns about. Confirmed live:
+  # `coolmount: Operation not permitted` on every jail, and the WOPI token
+  # fetch retried four times over 47s waiting for one to finish.
+    valueMapping:
+      oidc:
+        clientSecretKey: nextcloud.oidcBootstrap.clientSecret
+      database:
+        hostKey: externalDatabase.host
+        nameKey: externalDatabase.database
+        userKey: externalDatabase.user
+        passwordKey: externalDatabase.password
+      cache:
+        hostKey: externalRedis.host
+        portKey: externalRedis.port
+        passwordKey: externalRedis.password
+      smtp:
+        hostKey: nextcloud.mail.smtp.host
+        portKey: nextcloud.mail.smtp.port
+        userKey: nextcloud.mail.smtp.name
+        passwordKey: nextcloud.mail.smtp.password
+      # Where mail is read, for the mail provisioning in before-starting. The
+      # chart reads no such key; what the script reads is the record's copy in
+      # the sensitive-values Secret, /etc/gentian/imap-host and imap-port.
+      # Optional (gentian-os#1335): a cluster that relays has none.
+      imap:
+        hostKey: gentian.mail.imap.host
+        portKey: gentian.mail.imap.port
+    extraValues:
+    # Collabora Online -- the document editor behind the richdocuments addon.
+    #
+    # Off by default; spec.customization.addonValues switches it on when that addon
+    # is selected. It requests 1Gi/250m, which every tenant would otherwise pay
+    # whether or not anyone ever opens a document.
+    #
+    # Carried over verbatim from the retired nextcloud-suite profile. None of it is
+    # obvious and none of it was cheap to arrive at:
+    #   mount_jail_tree=false      forces copying systemplate into each jail
+    #                              instead of bind-mounting it -- see below,
+    #                              this predates and is independent of the
+    #                              seccomp waiver
+    #   net.post_allow.host[0..1]  permit the WOPI callback from cluster addresses
+    #   ssl.enable/termination     TLS ends at the gateway, not here
+    #   aliasgroups                the WOPI host allowlist, all three forms
+    #   SYS_CHROOT + waivers       Collabora chroots its document jails
+    # Change these only with a working editor in front of you.
+    #
+    # mount_jail_tree=false was very likely how the original nextcloud-suite
+    # profile worked around the exact seccomp gap fixed below -- forcing the
+    # slow-but-permitted copy path rather than requesting the mount permission.
+    # It is left in place here rather than removed: even with mount() now
+    # permitted, coolmount still runs per-jail for files that cannot be shared
+    # read-only across jails (Collabora's own log: "Will have to clone dynamic
+    # elements of systemplate to the jails"), so this flag is a second,
+    # independent lever on the same problem and should be revisited with its
+    # own before/after timing rather than changed alongside the seccomp fix.
+      collabora:
+        enabled: false
+        fullnameOverride: nextcloud-collabora
+        podLabels:
+          gentianos.io/app: nextcloud-base-ce
+          gentianos.io/tenant: ${TENANT_ID}
+          mac-waiver.gentianos.io/gentian-disallow-privilege-escalation: approved
+          mac-waiver.gentianos.io/gentian-restrict-capabilities: approved
+          mac-waiver.gentianos.io/gentian-require-seccomp: approved
+        securityContext:
+          allowPrivilegeEscalation: true
+          runAsNonRoot: true
+          runAsUser: 1001
+          runAsGroup: 1001
+        # RuntimeDefault blocks the mount() syscall outright, independent of the
+        # capabilities below -- seccomp is checked first. coolmount needs it to
+        # bind-mount systemplate into each document jail; without it, every jail
+        # falls back to copying that folder instead. See the waiver above and
+        # the block comment at the top of extraValues.collabora.
+          seccompProfile:
+            type: Unconfined
+        # Necessary but not sufficient: coolmount also creates its own nested mount
+        # namespace per jail (unshare(CLONE_NEWUSER|CLONE_NEWNS)), which relies on the
+        # kernel's unprivileged-user-namespace-creation mechanism -- and nodes on
+        # Ubuntu 24.04 restrict that via AppArmor by default. appArmorProfile:
+        # Unconfined and capabilities.add: SYS_ADMIN were both tried and confirmed
+        # live not to help: the actual mount happens in a further-restricted forked
+        # child that deliberately drops all capabilities first (mirroring how the
+        # real per-document jail workers run, for their own sandboxing), so nothing
+        # granted to this container reaches it. The only real fix is a node-wide
+        # kernel/AppArmor allowance for unprivileged userns creation -- out of scope
+        # for a single profile. Until then this falls back to mount_jail_tree's copy
+        # path below, same as before this was investigated.
+          capabilities:
+            add:
+              - CHOWN
+              - FOWNER
+              - SYS_CHROOT
+            drop:
+              - ALL
+        collabora:
+          aliasgroups:
+            - host: http://nextcloud.${TENANT_NAMESPACE}.svc.cluster.local:8080
+            - host: http://nextcloud.${TENANT_DOMAIN}:8080
+            - host: https://nextcloud.${TENANT_DOMAIN}
+          extra_params: --o:ssl.enable=false --o:ssl.termination=true --o:net.proto=ipv4 --o:storage.ssl.as_scheme=true --o:storage.ssl.enable=false --o:mount_jail_tree=false --o:net.post_allow.host[0]=10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3} --o:net.post_allow.host[1]=.*\.svc\.cluster\.local
+          server_name: nextcloud.${TENANT_DOMAIN}
+        ingress:
+          enabled: false
+        resources:
+          limits:
+            cpu: '2'
+            memory: 2Gi
+          # What it holds at rest, with headroom; the limits are what it may
+          # grow to with documents open.
+          requests:
+            cpu: 100m
+            memory: 768Mi
+      fullnameOverride: nextcloud
+      image:
+        registry: ghcr.io
+        repository: gentian-org/nextcloud
+        tag: 34.0.7-gentian1
+      internalDatabase:
+        enabled: false
+      externalDatabase:
+        enabled: true
+        type: postgresql
+      mariadb:
+        enabled: false
+      postgresql:
+        enabled: false
+      externalRedis:
+        enabled: true
+      redis:
+        enabled: false
+      phpClientHttpsFix:
+        enabled: true
+        protocol: https
+      ingress:
+        enabled: false
+      persistence:
+        enabled: true
+        size: 10Gi
+      cronjob:
+        enabled: true
+        type: sidecar
+        sidecar:
+          # cron.php runs for seconds every few minutes and the container
+          # sleeps in between; without a request of its own it takes the
+          # tenant's default, which is several times what it holds.
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+            seccompProfile:
+              type: RuntimeDefault
+        # The image's /cron.sh runs `busybox crond`, and busybox crond setgroups()s
+        # to the user its crontab is filed under before running a job. This sidecar
+        # runs non-root as 33:33, so that call returns EPERM and every tick is
+        # skipped -- "crond: can't set groups: Operation not permitted", every five
+        # minutes, forever. The upstream chart says as much: "Note: crond requires
+        # root". Nothing surfaces it: the container stays Running and the pod
+        # reports 2/2 Ready while no background job has ever executed.
+
+        # So skip crond and loop in the shell. No user switching, so nothing to be
+        # denied, and cron.php still runs in-pod with the data volume and config
+        # already mounted. Keeping the sidecar (rather than type: cronjob) avoids
+        # needing RWX on the data PVC for a second pod.
+
+        # This is also what makes the Collabora wiring self-healing: ObtainCapabilities
+        # is a background job, so with cron dead a failed discovery fetch was never
+        # retried -- its last run read 1970-01-01 on a 14h-old pod.
+          command:
+            - /bin/sh
+            - -c
+            - |
+              # Also converge mail accounts. A Nextcloud user exists only after their
+              # first OIDC login, so the post-installation hook cannot provision an
+              # inbox for someone who has not arrived yet. Running it here gives them
+              # one within a cron interval rather than at the next pod restart. The
+              # script is written by that hook and is a no-op for anyone who already
+              # has an account.
+              while true; do
+                php -f /var/www/html/cron.php || echo "gentian: cron.php exited non-zero"
+                [ -x /var/www/html/gentian-mail-provision.sh ] && sh /var/www/html/gentian-mail-provision.sh
+                [ -x /var/www/html/gentian-user-defaults.sh ] && sh /var/www/html/gentian-user-defaults.sh
+                sleep 300
+              done
+      podAnnotations:
+        secret.reloader.stakater.com/reload: nextcloud-base-ce-sensitive-values
+    # Defaults (failureThreshold: 3, periodSeconds: 10 => ~30s tolerance)
+    # kill the pod mid-install on a fresh deploy: Nextcloud's one-time,
+    # non-interactive install (schema creation) ties up Apache's single
+    # busy worker long enough that the liveness probe's own /status.php
+    # check can't get answered in time, so it gets killed and retried
+    # from scratch -- confirmed live, never once got far enough to finish.
+    # Widening tolerance to ~5 minutes covers a slow first install; a
+    # genuinely hung instance is still caught, just not as fast.
+    #
+    # That was written about the schema-install phase, where Apache is up
+    # and /status.php answers 200 the moment it is asked -- and for that
+    # phase it was right that a startupProbe adds nothing.
+    #
+    # There is an earlier phase it did not account for. Before Apache
+    # starts at all, the entrypoint syncs the release into the volume:
+    # tens of thousands of small files, and on beefy1's NFS that runs
+    # well past the liveness budget with nothing listening on 8080 yet.
+    # The probe does not time out there, it is refused -- "connect:
+    # connection refused" -- so liveness burns its 30 failures and kills
+    # the container mid-sync, and the next start begins the same sync
+    # again. Demo did that 114 times in eleven hours and never finished.
+    #
+    # A startupProbe is exactly the tool: while it is pending, liveness
+    # and readiness do not run at all, so the sync gets as long as it
+    # needs, and the widened liveness above still covers the install
+    # phase afterwards. 180 x 10s = 30 minutes, matched to the Helm
+    # waitTimeout in gentian-os app-default.yaml.
+      startupProbe:
+        enabled: true
+        initialDelaySeconds: 30
+        periodSeconds: 10
+        timeoutSeconds: 10
+        failureThreshold: 180
+      livenessProbe:
+        initialDelaySeconds: 30
+        periodSeconds: 10
+        timeoutSeconds: 10
+        failureThreshold: 30
+      readinessProbe:
+        initialDelaySeconds: 30
+        periodSeconds: 10
+        timeoutSeconds: 10
+        failureThreshold: 30
+      nextcloud:
+        containerPort: 8080
+        # The Redis user the platform provisions for this app (the cache's ACL
+        # Job: ACL SETUSER <tenant>-<app>). The image's redis.config.php reads
+        # it; without it Nextcloud signs in to Redis as the default user and is
+        # refused (WRONGPASS), so it serves 500 and an upgrade stops halfway.
+        # Under nextcloud:, the only extraEnv the chart reads: it sat at the
+        # top level from August and was never applied.
+        extraEnv:
+          - name: REDIS_HOST_USER
+            value: ${TENANT_ID}-${APP_ID}
+          # Where the Mail app reads mail: the address the platform publishes,
+          # read by gentian-mail-provision.sh.
+          - name: GENTIAN_IMAP_HOST
+            value: imap.${KERNEL_DOMAIN}
+          - name: GENTIAN_IMAP_PORT
+            value: "993"
+          - name: GENTIAN_IMAP_SSL
+            value: ssl
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 33
+          runAsGroup: 33
+          seccompProfile:
+            type: RuntimeDefault
+        podSecurityContext:
+          runAsNonRoot: true
+          runAsUser: 33
+          runAsGroup: 33
+        # Without fsGroup, a freshly-provisioned nfs-csi PVC isn't writable
+        # by uid 33 (www-data) -- crashes on startup with "Permission
+        # denied" creating nextcloud-init-sync.lock. See the xwiki-ce
+        # profile for the same pattern on the same storage class.
+          fsGroup: 33
+          seccompProfile:
+            type: RuntimeDefault
+        host: nextcloud.${TENANT_DOMAIN}
+      # The chart only auto-trusts `host` (plus the internal FQDN when
+      # metrics.enabled, which this profile doesn't set) -- the platform's
+      # components inside the tenant (the home sync, an agent bridge) call
+      # Nextcloud over its in-namespace Service name, which needs to be
+      # explicitly trusted or WebDAV/OCS calls 400.
+        trustedDomains:
+          - nextcloud
+          # The guests entry's host (expose, below).
+          - share.${TENANT_DOMAIN}
+        username: admin
+        update: 0
+        mail:
+          enabled: true
+          fromAddress: noreply
+          domain: ${TENANT_DOMAIN}
+          smtp:
+          # host, port and name are supplied by the platform through
+          # valueMapping.smtp — this app does not name a mail server.
+            secure: tls
+            authtype: LOGIN
+            name: gentian-system@${TENANT_DOMAIN}
+        configs:
+          gentian-proxy.config.php: "<?php\n// Dynamically override session.save_path to support Redis ACL usernames\n$redis_host = getenv('REDIS_HOST') ?: 'redis-dev-master.gentian-infra-dev.svc.cluster.local';\n$redis_port = getenv('REDIS_HOST_PORT') ?: 6379;\n$redis_pass = getenv('REDIS_HOST_PASSWORD') ?: '';\n$redis_user = '${TENANT_ID}-${APP_ID}';\nif ($redis_host && $redis_pass) {\n    $redis_prefix = '${TENANT_ID}:${APP_ID}:session:';\n    $save_path = \"tcp://$redis_host:$redis_port?auth[user]=$redis_user&auth[pass]=$redis_pass&prefix=$redis_prefix\";\n    ini_set('session.save_path', $save_path);\n}\n\n// Guests reach Nextcloud on the share host, published through the DMZ;\n// everyone else on the nextcloud host. Each gets addresses on the host\n// they came in on, so a guest's redirects stay on the public host and never\n// lead behind the sign-in.\n$gentian_host = 'nextcloud.${TENANT_DOMAIN}';\nif (strtolower($_SERVER['HTTP_HOST'] ?? '') === 'share.${TENANT_DOMAIN}') {\n    $gentian_host = 'share.${TENANT_DOMAIN}';\n}\n\n$CONFIG = array(\n  'overwritehost' => $gentian_host,\n  // The session cookie's name, fixed instead of the install's random\n  // instance ID, so the guests entry can name it (signInCookies); the start\n  // hook makes lib/base.php read it.\n  'session_name' => 'gentian_nc_session',\n  'overwriteprotocol' => 'https',\n  'overwrite.cli.url' => 'https://nextcloud.${TENANT_DOMAIN}',\n  'trusted_proxies' => array('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'),\n  'allow_local_remote_servers' => true,\n  // NFS doesn't support chmod-by-non-owner even when the process has\n  // group access via fsGroup, and Kyverno's gentian-restrict-capabilities\n  // policy blocks the CAP_CHOWN a root init container would need to fix\n  // real ownership instead. This is Nextcloud's own documented escape\n  // hatch for filesystems that don't support standard Unix owner\n  // semantics (NFS chief among them) -- the actual access control is\n  // still enforced by the PVC (RWO, this pod only) and the tenant\n  // NetworkPolicy, not by this check.\n  'check_data_directory_permissions' => false,\n  'memcache_customprefix' => '${TENANT_ID}:${APP_ID}:',\n  'redis' => array(\n    'user' => '${TENANT_ID}-${APP_ID}',\n  ),\n);"
+        extraVolumes:
+          - name: gentian-sensitive
+            secret:
+              secretName: nextcloud-base-ce-sensitive-values
+      # The per-user IMAP credentials the operator mints for this tenant
+      # (mail_apppassword.go). One key per address, the address with @ as _,
+      # the value an HMAC-derived password Dovecot verifies against an
+      # Argon2id hash it keeps in the kernel namespace.
+      #
+      # optional, because a tenant whose mail mode provisions no mailboxes
+      # never gets the Secret, and the pod must still start.
+          - name: gentian-mail-passwords
+            secret:
+              secretName: mail-app-passwords
+              optional: true
+      # The platform's TURN edge, for Talk: its address and the secret Talk
+      # mints each call's relay credentials with. The platform writes it while
+      # an addon that declares requires.services.turn is selected (Talk), and
+      # takes it away when none is. optional, because a Nextcloud without
+      # Talk never gets it, and the pod must still start.
+          - name: gentian-turn
+            secret:
+              secretName: turn-credentials-nextcloud-base-ce
+              optional: true
+        extraVolumeMounts:
+          - name: gentian-sensitive
+            mountPath: /etc/gentian
+            readOnly: true
+          - name: gentian-mail-passwords
+            mountPath: /etc/gentian-mail
+            readOnly: true
+          - name: gentian-turn
+            mountPath: /etc/gentian-turn
+            readOnly: true
+        hooks:
+          pre-upgrade: "#!/bin/bash\nset -eu\n# Credentials the platform rotates, brought up to date in config.php on\n# every start, before anything reads it. config.php lives on the volume and\n# keeps whatever it was installed with, while the platform hands the current\n# database and cache credentials in through the environment: a rotated\n# secret, or a volume that outlived its release, otherwise locks Nextcloud\n# out (\"WRONGPASS invalid username-password pair\") until someone edits the\n# file by hand. Plain PHP, not occ: occ itself needs the working\n# credentials to start.\nsync_platform_credentials() {\n  php <<'PHP' || echo \"warning: could not bring config.php up to date\"\n<?php\n$file = '/var/www/html/config/config.php';\nif (!is_file($file)) {\n    exit(0);\n}\n$env = function (string $name): ?string {\n    $path = getenv($name . '_FILE');\n    $value = $path !== false && is_file($path) ? trim(file_get_contents($path)) : getenv($name);\n    return $value === false || $value === '' ? null : (string) $value;\n};\n$CONFIG = [];\ninclude $file;\n$before = $CONFIG;\n$db = $env('POSTGRES_PASSWORD') ?? $env('MYSQL_PASSWORD');\nif ($db !== null && isset($CONFIG['dbpassword'])) {\n    $CONFIG['dbpassword'] = $db;\n}\nif ($env('REDIS_HOST') !== null && isset($CONFIG['redis']) && is_array($CONFIG['redis'])) {\n    $CONFIG['redis']['host'] = $env('REDIS_HOST');\n    foreach (['port' => 'REDIS_HOST_PORT', 'user' => 'REDIS_HOST_USER', 'password' => 'REDIS_HOST_PASSWORD'] as $key => $name) {\n        if (($value = $env($name)) !== null) {\n            $CONFIG['redis'][$key] = $key === 'port' ? (int) $value : $value;\n        }\n    }\n}\nif ($CONFIG === $before) {\n    exit(0);\n}\n$tmp = $file . '.gentian';\nfile_put_contents($tmp, \"<?php\\n\\$CONFIG = \" . var_export($CONFIG, true) . \";\\n\");\nchmod($tmp, fileperms($file) & 0777);\n@chown($tmp, fileowner($file));\n@chgrp($tmp, filegroup($file));\nrename($tmp, $file);\necho \"[gentian-nextcloud] config.php: credentials brought up to date\\n\";\nPHP\n}\nsync_platform_credentials\n"
+          before-starting: "#!/bin/bash\nset -eu\nNC=\"php /var/www/html/occ\"\n# Credentials the platform rotates, brought up to date in config.php on\n# every start, before anything reads it. config.php lives on the volume and\n# keeps whatever it was installed with, while the platform hands the current\n# database and cache credentials in through the environment: a rotated\n# secret, or a volume that outlived its release, otherwise locks Nextcloud\n# out (\"WRONGPASS invalid username-password pair\") until someone edits the\n# file by hand. Plain PHP, not occ: occ itself needs the working\n# credentials to start.\nsync_platform_credentials() {\n  php <<'PHP' || echo \"warning: could not bring config.php up to date\"\n<?php\n$file = '/var/www/html/config/config.php';\nif (!is_file($file)) {\n    exit(0);\n}\n$env = function (string $name): ?string {\n    $path = getenv($name . '_FILE');\n    $value = $path !== false && is_file($path) ? trim(file_get_contents($path)) : getenv($name);\n    return $value === false || $value === '' ? null : (string) $value;\n};\n$CONFIG = [];\ninclude $file;\n$before = $CONFIG;\n$db = $env('POSTGRES_PASSWORD') ?? $env('MYSQL_PASSWORD');\nif ($db !== null && isset($CONFIG['dbpassword'])) {\n    $CONFIG['dbpassword'] = $db;\n}\nif ($env('REDIS_HOST') !== null && isset($CONFIG['redis']) && is_array($CONFIG['redis'])) {\n    $CONFIG['redis']['host'] = $env('REDIS_HOST');\n    foreach (['port' => 'REDIS_HOST_PORT', 'user' => 'REDIS_HOST_USER', 'password' => 'REDIS_HOST_PASSWORD'] as $key => $name) {\n        if (($value = $env($name)) !== null) {\n            $CONFIG['redis'][$key] = $key === 'port' ? (int) $value : $value;\n        }\n    }\n}\nif ($CONFIG === $before) {\n    exit(0);\n}\n$tmp = $file . '.gentian';\nfile_put_contents($tmp, \"<?php\\n\\$CONFIG = \" . var_export($CONFIG, true) . \";\\n\");\nchmod($tmp, fileperms($file) & 0777);\n@chown($tmp, fileowner($file));\n@chgrp($tmp, filegroup($file));\nrename($tmp, $file);\necho \"[gentian-nextcloud] config.php: credentials brought up to date\\n\";\nPHP\n}\nsync_platform_credentials\n# The session cookie takes its name from config.php (session_name,\n# gentian-proxy.config.php) instead of the install's random instance ID: the\n# guests entry names it, so the DMZ passes it to Nextcloud and no other\n# cookie. Before the install check below, so a fresh install has it from its\n# first start. Rebuilt from the image's pristine copy on every start, as the\n# layouts are, so an upgrade's new base.php is patched too.\npatch_nextcloud_session_name() {\n  python3 - <<'PY'\nfrom pathlib import Path\npristine = Path(\"/usr/src/nextcloud/lib/base.php\")\nlive = Path(\"/var/www/html/lib/base.php\")\nOLD = \"$sessionName = OC_Util::getInstanceId();\"\nNEW = \"$sessionName = self::$config->getValue('session_name', OC_Util::getInstanceId());\"\nif pristine.is_file() and live.is_file():\n    text = pristine.read_text()\n    if OLD not in text:\n        print(\"[gentian-nextcloud] warning: lib/base.php has no session name to fix\")\n    else:\n        text = text.replace(OLD, NEW, 1)\n        if text != live.read_text():\n            live.write_text(text)\nPY\n}\npatch_nextcloud_session_name\n\n# Nextcloud's own PHP-side install check requires this sentinel file to\n# exist before it will run the automatic, non-interactive install that\n# autoconfig.php sets up (DB/admin credentials are already correctly\n# wired -- this is the only missing piece). Only touched while genuinely\n# not yet installed, so the safety gate this file exists for (don't\n# silently reinstall over live data if config.php ever gets corrupted)\n# stays intact for the rest of the deployment's life.\nif ! $NC status 2>/dev/null | grep -q \"installed: true\"; then\n  touch /var/www/html/config/CAN_INSTALL\nfi\n# The portal bridge is gone: the desktop mints no tickets and the page and\n# endpoint it downloaded here no longer exist. A copy an earlier start left on\n# the volume is removed, with the .htaccess exception that made it reachable,\n# so no ticket endpoint that signs a person in without a password stays behind.\nrm -f /var/www/html/portal-bridge.php /var/www/html/portal-sso.html\npython3 - <<'PY'\nfrom pathlib import Path\nhtaccess = Path(\"/var/www/html/.htaccess\")\nif htaccess.is_file():\n    text = htaccess.read_text()\n    for name in (\"|gentian-portal-bridge)\", \"|portal-bridge)\"):\n        text = text.replace(name, \")\")\n    htaccess.write_text(text)\nPY\nif ! $NC status >/dev/null 2>&1; then\n  exit 0\nfi\n# An upgrade the entrypoint began and did not finish: it copies the new\n# code in first and runs occ upgrade after, and when that fails (Redis\n# refusing it, for one) the next start finds code and image at one\n# version and upgrades nothing -- Nextcloud then stays in maintenance\n# with needsDbUpgrade, answering 500. Finished here, before the web\n# server starts.\nif $NC status --output=json 2>/dev/null | grep -q '\"needsDbUpgrade\":true'; then\n  if $NC upgrade; then\n    # occ upgrade keeps maintenance on when it found it on, as an\n    # interrupted upgrade leaves it; the upgrade is done now.\n    $NC maintenance:mode --off || true\n  else\n    echo \"warning: occ upgrade did not finish\"\n  fi\nfi\nsync_bundled_apps() {\n  for app in user_oidc gentian_launch; do\n    if [ -d \"/usr/src/nextcloud/apps/${app}\" ]; then\n      rm -rf \"/var/www/html/custom_apps/${app}\"\n      cp -a \"/usr/src/nextcloud/apps/${app}\" \"/var/www/html/custom_apps/\"\n      chown -R www-data:www-data \"/var/www/html/custom_apps/${app}\"\n    fi\n    $NC app:enable \"${app}\" 2>/dev/null || true\n  done\n}\nsync_bundled_apps\n# On every start too, so an install made before this setting forwards as well\n# (post-installation runs once).\n$NC config:app:set user_oidc allow_multiple_user_backends --value=\"0\" || true\n# A token of the realm is taken as a sign-in on the app's own paths: what the\n# tenant's door hands Nextcloud for a person whose program syncs through a\n# bridge. user_oidc takes one only when it is made out to Nextcloud's own\n# sign-in client and names the person as a sign-in does. On every start, for\n# an install made before this setting.\n$NC user_oidc:provider gentian --check-bearer=\"1\" >/dev/null 2>&1 || true\n# No account of Nextcloud's calls it for an agent: an agent bridge calls it\n# with the person's own token. The shared account an earlier build made for\n# its tool server, and everything it held, goes.\nif $NC user:info mcp-service >/dev/null 2>&1; then\n  $NC user:delete mcp-service >/dev/null 2>&1 \\\n    && echo \"[gentian-nextcloud] removed the shared account mcp-service\"\nfi\n# Files is where Nextcloud opens, as its tile does: without this a bare\n# address lands on the Dashboard.\n$NC config:system:set defaultapp --value=files || true\n# Disable the password_policy breached-password check: it calls\n# api.pwnedpasswords.com (blocked by egress) and adds ~5s to every\n# password set.\n$NC config:app:set password_policy enforceHaveIBeenPwned --value=false || true\npatch_nextcloud_layouts() {\n  python3 - <<'PY'\nfrom pathlib import Path\n\n# Portal windows already supply the chrome (title bar, app switching), so the\n# embedded app must not draw a second one. Nextcloud's shell is a rounded card\n# floating on the theming wallpaper: #content reserves --header-height above\n# itself for the (hidden) header, insets itself by --body-container-margin,\n# rounds by --body-container-radius, and <body> paints --image-background\n# behind it. Zeroing those four is what makes the app fill the window flush.\nBLOCK = \"\"\"\n\t\t<!-- gentian-embed -->\n\t\t<script nonce=\"<?php p($_['cspNonce']); ?>\">\n\t\t\tif (window.self !== window.top) {\n\t\t\t\tdocument.documentElement.classList.add('gentian-embedded');\n\t\t\t}\n\t\t</script>\n\t\t<style>\n\t\t\thtml.gentian-embedded body {\n\t\t\t\t--body-container-margin: 0px;\n\t\t\t\t--body-container-radius: 0px;\n\t\t\t\t--body-height: calc(100% - env(safe-area-inset-bottom));\n\t\t\t\tbackground-image: none;\n\t\t\t\tbackground-color: var(--color-main-background);\n\t\t\t}\n\t\t\thtml.gentian-embedded #header { display: none !important; }\n\t\t\thtml.gentian-embedded #content,\n\t\t\thtml.gentian-embedded #content-vue { margin-top: 0; }\n\t\t</style>\n\t\t<!-- /gentian-embed -->\"\"\"\n\n# In <head> and before the stylesheets, so the header never paints and the\n# content never starts 50px down and then jumps.\nANCHOR = '<meta charset=\"utf-8\">'\n\nfor name in [\"layout.user.php\", \"layout.public.php\"]:\n    # Always rebuild from the image's pristine copy. /var/www/html is a\n    # persistent volume, so an in-place edit would pin whichever revision of\n    # this block landed first and no later change would ever take effect.\n    pristine = Path(f\"/usr/src/nextcloud/core/templates/{name}\")\n    live = Path(f\"/var/www/html/core/templates/{name}\")\n    if not pristine.is_file() or not live.is_file():\n        continue\n    text = pristine.read_text()\n    if ANCHOR not in text:\n        continue\n    text = text.replace(ANCHOR, ANCHOR + BLOCK, 1)\n    if text != live.read_text():\n        live.write_text(text)\nPY\n}\npatch_nextcloud_layouts\n\n# Mail accounts, from HERE rather than post-installation: that hook fires\n# only when Nextcloud is installed, and an installed cluster never runs it\n# again -- so a redeploy left every inbox unprovisioned.\n# Provision each user's mailbox into the Mail app.\n#\n# The operator mints one IMAP credential per user per client application\n# (mail_apppassword.go) and drops the plaintexts in this tenant's namespace.\n# Nothing consumed them: the credential existed and authenticated against\n# Dovecot, while every user was still asked to \"Connect your mail account\"\n# because no account row was ever written.\n#\n# Written to disk rather than only run here, because a Nextcloud user is\n# created on their FIRST OIDC LOGIN, which is almost never while this hook\n# runs. The cron sidecar re-runs the script every tick, so someone who logs\n# in later gets an inbox within one cron interval instead of at the next\n# pod restart.\n#\n# Idempotent: it skips any user who already has an account, so re-running\n# costs one lookup per user and changes nothing.\ncat > /var/www/html/gentian-mail-provision.sh <<'PROVISION'\n#!/bin/sh\n# Provision Nextcloud Mail accounts from the operator-minted IMAP passwords.\n# Safe to re-run; does nothing for a user who already has an account.\nset -u\nNC=\"php /var/www/html/occ\"\nDIR=/etc/gentian-mail\n# Where mail is read. The platform hands this app its IMAP record\n# (valueMapping.imap, in /etc/gentian): imap.<kernel domain> where the cluster\n# runs its own mail server, the server's own address where the cluster's mail\n# is on a server outside it, and nothing where the cluster only relays.\n# GENTIAN_IMAP_HOST, from nextcloud.extraEnv, is always imap.<kernel domain>:\n# the cluster's own published name, 993 with TLS. Never Dovecot's Service: it\n# refuses a plaintext login, and no public CA signs a .svc.cluster.local\n# name, so TLS to it fails as well.\nRECORD_HOST=$(cat /etc/gentian/imap-host 2>/dev/null)\nRECORD_PORT=$(cat /etc/gentian/imap-port 2>/dev/null)\nOWN_HOST=\"${GENTIAN_IMAP_HOST:-}\"\nIMAP_SSL=\"${GENTIAN_IMAP_SSL:-ssl}\"\nif [ -n \"$(ls -A \"$DIR\" 2>/dev/null)\" ]; then\n  # The cluster's own mail: the platform minted each mailbox's password.\n  MODE=own\n  IMAP_HOST=\"${RECORD_HOST:-$OWN_HOST}\"\n  IMAP_PORT=\"${RECORD_PORT:-${GENTIAN_IMAP_PORT:-993}}\"\nelif [ -n \"$RECORD_HOST\" ] && [ \"$RECORD_HOST\" != \"$OWN_HOST\" ]; then\n  # A mail server outside the cluster: it holds the mailboxes and their\n  # passwords, and the platform holds none of them.\n  MODE=outside\n  IMAP_HOST=\"$RECORD_HOST\"\n  IMAP_PORT=\"${RECORD_PORT:-993}\"\nelse\n  exit 0\nfi\n[ -n \"$IMAP_HOST\" ] || exit 0\n$NC status 2>/dev/null | grep -q \"installed: true\" || exit 0\n\nif [ \"$MODE\" = outside ]; then\n  # Each person with an address gets an account for it with the server's\n  # addresses filled in and NO password: they enter their own once, in the\n  # account's settings. Nothing is sent to the server until they have. The\n  # IMAP library refuses a blank password before it connects (\"No password\n  # provided.\"), so the background sync of an account without one makes no\n  # failed login there, and a server that bans an address for failed logins\n  # has nothing to count.\n  #\n  # Not before the cluster knows where mail is submitted: the SMTP record is\n  # filled once the login the cluster sends with is supplied, and an account\n  # made without it would keep an empty server. The next tick makes it.\n  [ -n \"${SMTP_HOST:-}\" ] || exit 0\n  case \"${SMTP_PORT:-587}\" in\n    465) SMTP_SSL=ssl ;;\n    *) SMTP_SSL=tls ;;\n  esac\n  # One line per person who has signed in and has an address: id, address,\n  # name, separated by tabs.\n  people=$(php <<'PHP'\n<?php\nrequire_once '/var/www/html/lib/base.php';\n$users = \\OCP\\Server::get(\\OCP\\IUserManager::class);\n$users->callForSeenUsers(function (\\OCP\\IUser $user) {\n    $addr = (string)$user->getEMailAddress();\n    if ($addr === '' || !$user->isEnabled()) {\n        return;\n    }\n    $name = str_replace([\"\\t\", \"\\n\"], ' ', $user->getDisplayName());\n    echo $user->getUID() . \"\\t\" . $addr . \"\\t\" . $name . \"\\n\";\n});\nPHP\n)\n  tab=$(printf '\\t')\n  printf '%s\\n' \"$people\" | while IFS=\"$tab\" read -r user addr name; do\n    [ -n \"$addr\" ] || continue\n    # Made only when the person's accounts can be read and none is for this\n    # address or on this server: an account they made or changed themselves\n    # is never touched, and an export that cannot be read makes nothing, so\n    # no tick adds a second account.\n    $NC mail:account:export \"$user\" --output=json 2>/dev/null \\\n      | ADDR=\"$addr\" HOST=\"$IMAP_HOST\" python3 -c 'import json, os, sys\ntry:\n    accounts = json.load(sys.stdin)\nexcept ValueError:\n    sys.exit(2)\nif not isinstance(accounts, list):\n    sys.exit(2)\nfor a in accounts:\n    if a.get(\"email\", \"\").lower() == os.environ[\"ADDR\"].lower():\n        sys.exit(0)\n    if a.get(\"imap\", {}).get(\"host\") == os.environ[\"HOST\"]:\n        sys.exit(0)\nsys.exit(1)'\n    [ $? -eq 1 ] || continue\n    $NC mail:account:create \"$user\" \"${name:-$addr}\" \"$addr\" \\\n      \"$IMAP_HOST\" \"$IMAP_PORT\" \"$IMAP_SSL\" \"$addr\" \"\" \\\n      \"$SMTP_HOST\" \"${SMTP_PORT:-587}\" \"$SMTP_SSL\" \"$addr\" \"\" >/dev/null 2>&1 \\\n      && echo \"[gentian-nextcloud] mail account for $addr prepared; its password is the person's to enter\" \\\n      || echo \"[gentian-nextcloud] could not prepare a mail account for $addr\"\n  done\n  $NC mail:repair:tags >/dev/null 2>&1 || true\n  exit 0\nfi\n# Each mailbox's Nextcloud users, one \"user key\" per line: those whose\n# address it is, and one named after its local part. Someone who signs in\n# through the realm has the ID user_oidc derives (--unique-uid), never the\n# name, so only the address finds them; the name finds the users created\n# before that. Secret keys cannot contain @, so the operator writes\n# user_domain.\nowners=$(php <<'PHP'\n<?php\nrequire_once '/var/www/html/lib/base.php';\n$users = \\OCP\\Server::get(\\OCP\\IUserManager::class);\nforeach (scandir('/etc/gentian-mail') as $key) {\n    if ($key[0] === '.' || !is_file(\"/etc/gentian-mail/$key\")) {\n        continue;\n    }\n    $addr = preg_replace('/_/', '@', $key, 1);\n    $uids = array_map(fn ($user) => $user->getUID(), $users->getByEmail($addr));\n    $local = explode('@', $addr)[0];\n    if ($users->userExists($local)) {\n        $uids[] = $local;\n    }\n    foreach (array_unique($uids) as $uid) {\n        echo \"$uid $key\\n\";\n    }\n}\nPHP\n)\nprintf '%s\\n' \"$owners\" | while read -r user key; do\n  [ -n \"$key\" ] || continue\n  f=\"$DIR/$key\"\n  addr=$(printf '%s' \"$key\" | sed 's/_/@/')\n  pass=$(cat \"$f\")\n  accounts=$($NC mail:account:export \"$user\" --output=json 2>/dev/null)\n  case \"$accounts\" in\n    *'\"id\"'*)\n      # This mailbox's account is brought up to date when it reads from\n      # anywhere but the published address -- an in-cluster name cannot\n      # connect -- or sends without signing in, which Postfix refuses for any\n      # other domain. An account a person added for another address is left\n      # alone.\n      for id in $(printf '%s' \"$accounts\" | ADDR=\"$addr\" HOST=\"$IMAP_HOST\" python3 -c 'import json, os, sys\nfor a in json.load(sys.stdin):\n    if a.get(\"email\", \"\").lower() != os.environ[\"ADDR\"].lower():\n        continue\n    if a.get(\"imap\", {}).get(\"host\") != os.environ[\"HOST\"] or not a.get(\"smtp\", {}).get(\"user\"):\n        print(a[\"id\"])'); do\n        # --imap-user as well: given --smtp-user, mail:account:update sets the\n        # IMAP user from --imap-user too, and without it the save fails.\n        $NC mail:account:update \"$id\" --imap-host \"$IMAP_HOST\" \\\n          --imap-port \"$IMAP_PORT\" --imap-ssl-mode \"$IMAP_SSL\" --imap-user \"$addr\" \\\n          --smtp-host \"${SMTP_HOST:-}\" --smtp-port \"${SMTP_PORT:-587}\" \\\n          --smtp-ssl-mode tls --smtp-user \"$addr\" --smtp-password \"$pass\" >/dev/null 2>&1 \\\n          && echo \"[gentian-nextcloud] mail account $id of $user brought up to date\"\n      done\n      continue ;;\n  esac\n  # SMTP: STARTTLS on the submission port, signed in with the mailbox's own\n  # credential. Postfix relays to another domain only for a client that signed\n  # in (\"Relay access denied\" otherwise), and the certificate it presents is\n  # the cluster's public one, which Mail verifies.\n  $NC mail:account:create \"$user\" \"$addr\" \"$addr\" \\\n    \"$IMAP_HOST\" \"$IMAP_PORT\" \"$IMAP_SSL\" \"$addr\" \"$pass\" \\\n    \"${SMTP_HOST:-}\" \"${SMTP_PORT:-587}\" \"tls\" \"$addr\" \"$pass\" >/dev/null 2>&1 \\\n    && echo \"[gentian-nextcloud] provisioned mailbox for $addr\" \\\n    || echo \"[gentian-nextcloud] could not provision mailbox for $addr\"\ndone\n\n# mail:account:create does not create the default tags, and the app expects\n# them: every mailbox sync then logs \"Could not find important tag for <user>\n# ... expected one result but found none\", and the UI surfaces it as a failure\n# on the next thing the user does -- \"Error saving draft\" over an IMAP APPEND\n# that succeeds on its own.\n#\n# Repairing every account is idempotent and costs one query each, so it runs\n# unconditionally rather than being tracked per account.\n$NC mail:repair:tags >/dev/null 2>&1 || true\nPROVISION\nchmod +x /var/www/html/gentian-mail-provision.sh\nsh /var/www/html/gentian-mail-provision.sh || true\n# Per-person defaults: the light theme, and no avatar lookups on the internet\n# in Mail. Neither takes the choice away.\n#\n# Written to disk rather than only run here for the same reason the mail script\n# is: a Nextcloud user exists only after their FIRST OIDC LOGIN, which is almost\n# never while this hook runs. The cron sidecar re-runs it every tick.\n#\n# Only ever sets a value when it is unset, so a user who picks dark, or turns\n# the avatars on, keeps it.\ncat > /var/www/html/gentian-user-defaults.sh <<'DEFAULTS'\n#!/bin/sh\n# Give each user their defaults, once: light as the theme, and Mail's avatar\n# lookups on the internet off.\n#\n# Nextcloud has no admin-level default theme: getEnabledThemes() falls back to a\n# hardcoded [\"default\"] per user, and \"default\" means \"follow the browser's\n# prefers-color-scheme\". enforce_theme is the only server-side lever and it\n# array_merges, so the body keeps data-theme-default and nothing downstream can\n# tell light was meant.\n#\n# That last part is why this matters beyond Nextcloud's own chrome. Collabora\n# takes its theme from richdocuments' getUITheme(), which reads the Nextcloud\n# body: it honors the Nextcloud theme only when data-theme-default is absent,\n# and otherwise falls back to the OS preference. So a user on a dark OS got a\n# dark editor no matter what Nextcloud was set to. Setting enabled-themes to\n# [\"light\"] drops data-theme-default, and the editor follows.\n#\n# Setting it only when unset is what keeps this a default rather than a policy:\n# change the theme in Personal settings and Collabora follows you there too.\nset -u\nNC=\"php /var/www/html/occ\"\n$NC status 2>/dev/null | grep -q \"installed: true\" || exit 0\nfor user in $($NC user:list --output=json 2>/dev/null \\\n  | python3 -c 'import json,sys; print(\" \".join(json.load(sys.stdin).keys()))' 2>/dev/null); do\n  # Test with the exit code, not the output: when the setting is absent occ\n  # prints \"The setting does not exist\" on STDOUT and exits 1, so a check on\n  # captured output is non-empty exactly when the value is missing -- backwards,\n  # and silent.\n  if ! $NC user:setting \"$user\" theming enabled-themes >/dev/null 2>&1; then\n    $NC user:setting \"$user\" theming enabled-themes '[\"light\"]' >/dev/null 2>&1 \\\n      && echo \"[gentian-nextcloud] defaulted $user to the light theme\"\n  fi\n  # Mail looks a sender's picture up at Gravatar and at the sender's own\n  # domain (its \"Use Gravatar and favicon avatars\" setting, on unless a person\n  # turned it off). This app has no way out to either, and the connections are\n  # dropped, not refused: each lookup holds a PHP worker for 30-50 s, and\n  # opening a message from a new sender waits behind them. It also tells\n  # Gravatar and every sender's domain who a person corresponds with. Off, a\n  # sender's picture comes from the person's contacts, or is their initials.\n  if ! $NC user:setting \"$user\" mail external-avatars >/dev/null 2>&1; then\n    $NC user:setting \"$user\" mail external-avatars false >/dev/null 2>&1 \\\n      && echo \"[gentian-nextcloud] turned Mail's avatar lookups on the internet off for $user\"\n  fi\ndone\nDEFAULTS\nchmod +x /var/www/html/gentian-user-defaults.sh\nsh /var/www/html/gentian-user-defaults.sh || true\n"
+          post-installation: "#!/bin/bash\nset -eu\nNC=\"php /var/www/html/occ\"\nCLOUD_URL=\"https://nextcloud.${TENANT_DOMAIN}\"\nDISCOVERY_URI=\"http://gentian-idp-keycloak-keycloakx-http.kernel-authentication.svc.cluster.local:8080/auth/realms/${TENANT_ID}/.well-known/openid-configuration\"\nOIDC_SECRET=\"$(cat /etc/gentian/oidc-client-secret)\"\necho \"[gentian-nextcloud] waiting for Nextcloud to become ready...\"\nfor i in $(seq 1 90); do\n  if $NC status >/dev/null 2>&1; then break; fi\n  sleep 5\ndone\nsync_bundled_apps() {\n  for app in user_oidc gentian_launch; do\n    if [ -d \"/usr/src/nextcloud/apps/${app}\" ]; then\n      rm -rf \"/var/www/html/custom_apps/${app}\"\n      cp -a \"/usr/src/nextcloud/apps/${app}\" \"/var/www/html/custom_apps/\"\n      chown -R www-data:www-data \"/var/www/html/custom_apps/${app}\"\n    fi\n    $NC app:enable \"${app}\" 2>/dev/null || true\n  done\n}\nsync_bundled_apps\n$NC user_oidc:provider gentian \\\n  --clientid=\"gentian-nextcloud-base-ce\" \\\n  --clientsecret=\"${OIDC_SECRET}\" \\\n  --discoveryuri=\"${DISCOVERY_URI}\" \\\n  --scope=\"openid profile email gentian-nextcloud-base-ce-scope\" \\\n  --mapping-uid=\"gentian_username\" \\\n  --mapping-display-name=\"name\" \\\n  --mapping-email=\"email\" \\\n  --unique-uid=\"1\" \\\n  --check-bearer=\"1\" || true\n$NC config:app:set user_oidc id4me --value=\"0\" || true\n# One provider and no other backend: the sign-in page forwards to the realm\n# instead of showing the form. /login?direct=1 still shows it, for an admin.\n$NC config:app:set user_oidc allow_multiple_user_backends --value=\"0\" || true\n$NC config:system:set defaultapp --value=files || true\n$NC config:system:set allow_local_remote_servers --type=boolean --value=true || true\n# Disable the password_policy breached-password check: it calls\n# api.pwnedpasswords.com (blocked by egress) and adds ~5s to every\n# password set.\n$NC config:app:set password_policy enforceHaveIBeenPwned --value=false || true\n$NC background:cron || true\necho \"[gentian-nextcloud] bootstrap complete for ${CLOUD_URL}\"\n"
+      resources:
+        limits:
+          cpu: '1'
+          memory: 1Gi
+        requests:
+          cpu: 250m
+          memory: 512Mi
+
+  # Customization ladder — see customization.md
+  requires:
+    # The oldest platform version line this build runs on (docs/profile-bundles.md).
+    platform: ">=0.5"
+    services:
+      identity:
+        oidc:
+          clientId: gentian-nextcloud-base-ce
+          name: Nextcloud
+          accessType: CONFIDENTIAL
+          redirectUris:
+            - https://nextcloud.${TENANT_DOMAIN}/*
+          postLogoutRedirectUris:
+            - https://nextcloud.${TENANT_DOMAIN}/
+            - https://desktop.${TENANT_DOMAIN}/
+          # Where the realm tells Nextcloud that a person signed out: this
+          # path, at the Service and port of the entry "web", inside the
+          # cluster. user_oidc checks the token's signature against the
+          # realm's keys, its audience, its event and its session before it
+          # ends anything. "gentian" is the provider's name in the
+          # post-installation hook above. The realm calls Nextcloud by its
+          # Service's name, which needs no entry under trustedDomains: with
+          # overwritehost set (gentian-proxy.config.php above) Nextcloud does
+          # not hold a request to that list.
+          backchannelLogout:
+            exposure: web
+            path: /apps/user_oidc/backchannel-logout/gentian
+      database:
+        engine: postgresql
+      cache:
+        engine: redis
+      mail:
+        smtp: {}
+        # The IMAP record valueMapping.imap reads: the operator writes it
+        # only for a profile that declares it, and the app's Secret fails
+        # without it.
+        imap: {}
+    privileges:
+      podSecurity:
+        - name: gentian-disallow-privilege-escalation-co
+          policy: gentian-disallow-privilege-escalation
+          scope: collabora
+          reason: 'REVIEW: say why this component needs the waiver'
+        - name: gentian-restrict-capabilities-collabora
+          policy: gentian-restrict-capabilities
+          scope: collabora
+          reason: 'REVIEW: say why this component needs the waiver'
+        - name: gentian-require-seccomp-collabora
+          policy: gentian-require-seccomp
+          scope: collabora
+          reason: 'REVIEW: say why this component needs the waiver'
+  # The tenant's home for files, calendars and contacts (gentian-os#1149):
+  # Nextcloud's DAV server answers all three under one root, and takes a
+  # person's token made out to its own sign-in client with gentian_username
+  # (user_oidc, check-bearer), which is the token the realm's home-<profile>
+  # scope issues. A consumer is told the root and finds a person's
+  # calendars and address books from there (current-user-principal).
+  provides:
+    - name: file-store
+      protocol: webdav
+      endpoint:
+        service: nextcloud
+        port: 8080
+        path: /remote.php/dav/
+      # What the platform's file dialog needs beyond WebDAV: a person's files
+      # are under files/<user id>/, a file's id is Nextcloud's fileid (the
+      # same for everyone who may see the file, and kept across a move), and
+      # /f/<fileid> opens a file in Nextcloud's own page, which asks the
+      # viewer's own sign-in.
+      files:
+        root: /files/{principal}/
+        idProperty: "{http://owncloud.org/ns}fileid"
+        open:
+          entry: web
+          path: "/f/{id}"
+    - name: calendar-store
+      protocol: caldav
+      endpoint:
+        service: nextcloud
+        port: 8080
+        path: /remote.php/dav/
+    - name: contacts-store
+      protocol: carddav
+      endpoint:
+        service: nextcloud
+        port: 8080
+        path: /remote.php/dav/
+    - name: filepicker
+      protocol: ocs
+  integrations:
+    - contract: central-navigation
+      provider: portal
+      capabilities:
+        - navigation:register
+  # Declared by the retired suite profile and lost in the conversion. Optional
+  # here precisely because Collabora arrives with the richdocuments addon.
+    - contract: office-editor
+      provider: collabora
+      capabilities:
+        - wopi:edit
+  secrets:
+    generated:
+      - name: admin_password
+        valuePath: nextcloud.password
+  expose:
+    - name: web
+      surface: gateway
+      authMode: oidc
+      subDomain: nextcloud
+      backend:
+        service: nextcloud
+        port: 8080
+      tile:
+        displayName: Files
+        displayNames:
+          de_DE: Dateien
+        logo: data:image/png;base64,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
+        image: assets/tile.png
+        # Files, not the bare address: that is the Dashboard.
+        path: /apps/files/
+        relation: can_launch
+    # The document editor, on Nextcloud's own host under Collabora's paths.
+    #
+    # Not on a host of its own: the editor frame opens with a form POST that
+    # carries the document's access token, and the session cookie belongs to
+    # a host. On a separate host the first open of a session met no cookie,
+    # the gateway answered the POST with a sign-in redirect, the browser came
+    # back with a GET, and the token was gone -- Collabora then reported
+    # "Unauthorized WOPI host". Here the person's Nextcloud session already
+    # covers the POST.
+    - name: collabora
+      surface: gateway
+      authMode: oidc
+      subDomain: nextcloud
+      paths:
+        - /browser
+        - /cool
+        - /hosting/discovery
+        - /hosting/capabilities
+      # Collabora's own administration and the conversion service nobody here
+      # opens from a document.
+      denyPaths:
+        - /browser/dist/admin
+        - /cool/adminws
+        - /cool/convert-to
+        - /cool/getMetrics
+      # The editor's WebSocket path carries the WOPI source URL-encoded
+      # (/cool/http%3A%2F%2F.../ws); the gateway's default normalization answers
+      # that with a 307 and the document never connects.
+      annotations:
+        gentianos.io/gateway-escaped-slashes-action: KeepUnchanged
+      backend:
+        service: nextcloud-collabora
+        port: 9980
+    # Guests: people without an account who open a Talk call or a share link.
+    #
+    # Published through the DMZ on a host of its own: a host behind the sign-in
+    # cannot also be public. Nextcloud's links stay on its own host; there a
+    # request to one of them without a session is redirected to the same path
+    # here (redirectWithoutSession), while a person who is signed in stays and
+    # joins as themselves. gentian-proxy.config.php gives a guest Nextcloud's
+    # addresses on this host.
+    #
+    # Only the guest pages and what they call: the call and its chat, a share's
+    # files and preview, the text editor and viewers a share opens in, avatars,
+    # the scripts, styles and images the pages load, and the scripts and styles
+    # of other apps' link previews. No sign-in page, no files of a person, no
+    # admin. Collabora is not published here.
+    - name: guests
+      surface: perimeter
+      authMode: none
+      subDomain: share
+      paths:
+        - /s
+        - /index.php/s
+        - /call
+        - /index.php/call
+        - /public.php
+        - /ocs/v2.php/apps/spreed/api
+        - /apps/files_sharing
+        - /index.php/apps/files_sharing
+        - /apps/text
+        - /index.php/apps/text
+        - /apps/viewer
+        - /apps/files_pdfviewer
+        - /avatar
+        - /index.php/avatar
+        - /csrftoken
+        - /index.php/csrftoken
+        - /dist
+        - /core/css
+        - /core/img
+        - /core/js
+        - /core/l10n
+        - /core/fonts
+        - /js/core
+        - /apps/theming
+        - /index.php/apps/theming
+        - /custom_apps/spreed
+        # The widgets that preview a link to another app in a chat: a guest
+        # page loads the scripts and styles of each of these the workspace
+        # has, and nothing else of those apps is published here.
+        - /custom_apps/calendar/css
+        - /custom_apps/calendar/js
+        - /custom_apps/collectives/css
+        - /custom_apps/collectives/js
+        - /custom_apps/deck/css
+        - /custom_apps/deck/js
+        - /custom_apps/richdocuments/css
+        - /custom_apps/richdocuments/js
+        - /index.php/apps/files/preview-service-worker.js
+      # A guest's session is Nextcloud's own: the name a guest chose in a
+      # call, a share's password once entered. These cookies pass on the paths
+      # that read or set them, and no other cookie anywhere on the entry.
+      signInCookies:
+        names:
+          - gentian_nc_session
+          - oc_sessionPassphrase
+          - __Host-nc_sameSiteCookielax
+          - __Host-nc_sameSiteCookiestrict
+        paths:
+          - /s
+          - /index.php/s
+          - /call
+          - /index.php/call
+          - /public.php
+          - /ocs/v2.php/apps/spreed/api
+          - /apps/files_sharing
+          - /index.php/apps/files_sharing
+          - /apps/text
+          - /index.php/apps/text
+          - /avatar
+          - /index.php/avatar
+          - /csrftoken
+          - /index.php/csrftoken
+      redirectWithoutSession:
+        from: web
+        paths:
+          - /s
+          - /index.php/s
+          - /call
+          - /index.php/call
+      backend:
+        service: nextcloud
+        port: 8080
+  # How this app is captured and put back. Only the deviations from the default
+  # are here: the default (scale to zero, dump every store above, archive every
+  # release-owned volume) is already correct for the rest.
+  backup:
+    # Nextcloud has a real maintenance mode, so writes can be paused without
+    # taking the app offline -- users get a maintenance page instead of a
+    # connection error, and the pause lasts only as long as this app's own
+    # capture.
+    quiesce:
+      mode: command
+      pre: [php, /var/www/html/occ, "maintenance:mode", --on]
+      post: [php, /var/www/html/occ, "maintenance:mode", --off]
+      container: nextcloud
+    volumes:
+      # Previews are regenerated on demand and routinely outweigh the files
+      # they were generated from. Nothing else on the volume is derived --
+      # config.php in particular must stay, since it carries the instance
+      # secret this data is bound to.
+      excludePaths:
+        - "**/appdata_*/preview"
+    # No boundSecrets: admin_password is an appSecret and re-derives, and
+    # Nextcloud writes instanceid, secret and passwordsalt into config.php on
+    # the volume above, so they travel with the data.
+    restore:
+      # What the restored data remembers of where it ran, rewritten from what
+      # this pod is given now: a restore may come from another cluster or
+      # domain, and there every credential the platform makes is new. Each
+      # command is idempotent, and skips what a bundle that does not say where
+      # it was written (GENTIAN_RESTORE_SOURCE_* empty) cannot tell it. They run
+      # in maintenance mode, users held out, and the pod is rolled afterwards.
+      post:
+        # config.php: the database and its credentials (POSTGRES_* in this
+        # container), the cache (REDIS_*) and its key prefix, and every
+        # address and host on the old domain.
+        - - php
+          - -r
+          - |
+            // config.php remembers the database it was installed against, credentials
+            // included, and the addresses it was reached at. Rewritten from what this pod
+            // is given now. Read and written directly: occ would merge the other
+            // *.config.php files into config.php on writing.
+            $file = '/var/www/html/config/config.php';
+            $CONFIG = null;
+            include $file;
+            if (!is_array($CONFIG)) {
+                fwrite(STDERR, "gentian-restore: $file defines no \$CONFIG\n");
+                exit(1);
+            }
+            $changed = [];
+            $env = [
+                'pgsql' => ['dbhost' => 'POSTGRES_HOST', 'dbname' => 'POSTGRES_DB', 'dbuser' => 'POSTGRES_USER', 'dbpassword' => 'POSTGRES_PASSWORD'],
+                'mysql' => ['dbhost' => 'MYSQL_HOST', 'dbname' => 'MYSQL_DATABASE', 'dbuser' => 'MYSQL_USER', 'dbpassword' => 'MYSQL_PASSWORD'],
+            ][$CONFIG['dbtype'] ?? ''] ?? [];
+            foreach ($env as $key => $var) {
+                $value = getenv($var);
+                if (is_string($value) && $value !== '' && ($CONFIG[$key] ?? null) !== $value) {
+                    $CONFIG[$key] = $value;
+                    $changed[] = $key;
+                }
+            }
+            // The cache it was installed against, and its key prefix. Restoring the
+            // volume replaces the files the ConfigMap mounts over in this pod, so until
+            // the pod is rolled config.php alone decides, and the next step loads
+            // Nextcloud: on the source's Redis it cannot start. The values
+            // redis.config.php and gentian-proxy.config.php give a fresh pod.
+            if (getenv('REDIS_HOST') && isset($CONFIG['redis']) && is_array($CONFIG['redis'])) {
+                $redis = $CONFIG['redis'];
+                foreach (['host' => 'REDIS_HOST', 'port' => 'REDIS_HOST_PORT', 'user' => 'REDIS_HOST_USER', 'password' => 'REDIS_HOST_PASSWORD'] as $key => $var) {
+                    $value = getenv($var);
+                    if (is_string($value) && $value !== '') {
+                        $redis[$key] = $key === 'port' ? (int)$value : $value;
+                    }
+                }
+                if ($redis !== $CONFIG['redis']) {
+                    $CONFIG['redis'] = $redis;
+                    $changed[] = 'redis';
+                }
+            }
+            $tenant = trim((string)getenv('GENTIAN_RESTORE_TARGET_TENANT'));
+            $app = trim((string)getenv('GENTIAN_RESTORE_APP'));
+            if ($tenant !== '' && $app !== '' && isset($CONFIG['memcache_customprefix'])
+                && $CONFIG['memcache_customprefix'] !== "$tenant:$app:") {
+                $CONFIG['memcache_customprefix'] = "$tenant:$app:";
+                $changed[] = 'memcache_customprefix';
+            }
+            $src = strtolower(trim((string)getenv('GENTIAN_RESTORE_SOURCE_DOMAIN')));
+            $dst = strtolower(trim((string)getenv('GENTIAN_RESTORE_TARGET_DOMAIN')));
+            if ($src !== '' && $dst !== '' && $src !== $dst) {
+                $q = preg_quote($src, '/');
+                $rehost = function (string $s) use ($q, $dst): string {
+                    // A value that is a host under the old domain, as trusted_domains holds them.
+                    if (preg_match('/^((?:[a-z0-9-]+\.)*)' . $q . '(:\d+)?$/i', $s, $m)) {
+                        return $m[1] . $dst . ($m[2] ?? '');
+                    }
+                    // An address on it.
+                    return preg_replace_callback(
+                        '/(https?:(?:\/\/|\\\\\/\\\\\/))((?:[a-z0-9-]+\.)*)' . $q . '(?![a-z0-9-]|\.[a-z0-9])/i',
+                        fn ($m) => $m[1] . $m[2] . $dst,
+                        $s
+                    );
+                };
+                foreach ($CONFIG as $key => $value) {
+                    if (in_array($key, ['dbhost', 'dbname', 'dbuser', 'dbpassword', 'secret', 'passwordsalt', 'instanceid'], true)) {
+                        continue;
+                    }
+                    $new = $value;
+                    if (is_string($new)) {
+                        $new = $rehost($new);
+                    } elseif (is_array($new)) {
+                        array_walk_recursive($new, function (&$v) use ($rehost) {
+                            if (is_string($v)) {
+                                $v = $rehost($v);
+                            }
+                        });
+                    }
+                    if ($new !== $value) {
+                        $CONFIG[$key] = $new;
+                        $changed[] = $key;
+                    }
+                }
+            }
+            if (!$changed) {
+                echo "gentian-restore: config.php already names this database and domain\n";
+                exit(0);
+            }
+            $tmp = $file . '.gentian-restore';
+            if (file_put_contents($tmp, "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n") === false
+                || !chmod($tmp, 0640) || !rename($tmp, $file)) {
+                fwrite(STDERR, "gentian-restore: could not write $file\n");
+                exit(1);
+            }
+            if (function_exists('opcache_invalidate')) {
+                opcache_invalidate($file, true);
+            }
+            echo 'gentian-restore: config.php: ' . implode(', ', array_unique($changed)) . "\n";
+        # The database: addresses on the old domain in every app's settings;
+        # the sign-in provider's realm and client secret; the IMAP credential
+        # and address of each mail account the platform provisioned.
+        - - php
+          - -r
+          - |
+            // What Nextcloud's database remembers of where it ran, rewritten while users
+            // are still held out. In maintenance mode occ offers no app's commands, so
+            // the apps' own commands are run here, with the values passed in memory.
+            require_once '/var/www/html/lib/base.php';
+            use Symfony\Component\Console\Application;
+            use Symfony\Component\Console\Input\ArrayInput;
+            use Symfony\Component\Console\Output\BufferedOutput;
+
+            $say = fn (string $m) => print("gentian-restore: $m\n");
+            $src = strtolower(trim((string)getenv('GENTIAN_RESTORE_SOURCE_DOMAIN')));
+            $dst = strtolower(trim((string)getenv('GENTIAN_RESTORE_TARGET_DOMAIN')));
+            $tenant = trim((string)getenv('GENTIAN_RESTORE_TARGET_TENANT'));
+            $moved = $src !== '' && $dst !== '' && $src !== $dst;
+            $q = preg_quote($src, '/');
+            $rehost = fn (string $s): string => $moved ? preg_replace_callback(
+                '/(https?:(?:\/\/|\\\\\/\\\\\/))((?:[a-z0-9-]+\.)*)' . $q . '(?![a-z0-9-]|\.[a-z0-9])/i',
+                fn ($m) => $m[1] . $m[2] . $dst,
+                $s
+            ) : $s;
+
+            // Every app's settings: an address on the old domain becomes the same
+            // address on the new one, stored with the type and flags it had.
+            if ($moved) {
+                $config = \OCP\Server::get(\OCP\IAppConfig::class);
+                foreach ($config->getApps() as $app) {
+                    foreach ($config->getKeys($app) as $key) {
+                        $d = $config->getDetails($app, $key);
+                        if (!is_string($d['value']) || ($new = $rehost($d['value'])) === $d['value']) {
+                            continue;
+                        }
+                        $type = $d['type'] & ~\OCP\IAppConfig::VALUE_SENSITIVE;
+                        if ($type === \OCP\IAppConfig::VALUE_STRING) {
+                            $config->setValueString($app, $key, $new, $d['lazy'], $d['sensitive']);
+                        } elseif ($type === \OCP\IAppConfig::VALUE_MIXED) {
+                            $config->setValueMixed($app, $key, $new, $d['lazy'], $d['sensitive']);
+                        } elseif ($type === \OCP\IAppConfig::VALUE_ARRAY) {
+                            $config->setValueArray($app, $key, json_decode($new, true) ?? [], $d['lazy'], $d['sensitive']);
+                        } else {
+                            continue;
+                        }
+                        $say("setting $app/$key now names $dst");
+                    }
+                }
+            }
+
+            // An app's own occ commands, as occ would register them.
+            $appManager = \OCP\Server::get(\OCP\App\IAppManager::class);
+            $command = function (string $app, string $name) use ($appManager) {
+                if (!$appManager->isEnabledForAnyone($app)) {
+                    return null;
+                }
+                $appManager->loadApp($app);
+                $console = new Application();
+                $console->setAutoExit(false);
+                foreach ($appManager->getAppInfo($app)['commands'] ?? [] as $class) {
+                    $console->add(\OCP\Server::get($class));
+                }
+                return $console->has($name) ? $console->find($name) : null;
+            };
+            $run = function ($cmd, array $args): string {
+                $out = new BufferedOutput();
+                if ($cmd->run(new ArrayInput($args), $out) !== 0) {
+                    throw new RuntimeException($cmd->getName() . " failed: " . trim($out->fetch()));
+                }
+                return $out->fetch();
+            };
+
+            // Sign-in: the provider the post-installation hook made, pointed at this
+            // tenant's realm and given the client secret this cluster made.
+            if ($oidc = $command('user_oidc', 'user_oidc:provider')) {
+                try {
+                    $found = json_decode($run($oidc, ['identifier' => 'gentian', '--output' => 'json']), true);
+                } catch (RuntimeException $e) {
+                    $found = null; // not made yet: nothing to point anywhere
+                }
+                if (is_array($found) && isset($found['identifier'])) {
+                    $args = ['identifier' => 'gentian'];
+                    $secret = '/etc/gentian/oidc-client-secret';
+                    if (is_file($secret) && is_readable($secret)) {
+                        $args['--clientsecret-file'] = $secret;
+                    } else {
+                        $say("no $secret: the sign-in client secret is left as it was");
+                    }
+                    // The whole address, as the post-installation hook writes it: the one
+                    // restored names the realm of where the data was written, at that
+                    // cluster's address for Keycloak, which need not be this one's.
+                    if ($tenant !== '') {
+                        $args['--discoveryuri'] = 'http://gentian-idp-keycloak-keycloakx-http.kernel-authentication.svc.cluster.local:8080/auth/realms/'
+                            . $tenant . '/.well-known/openid-configuration';
+                    }
+                    foreach (['--endsessionendpointuri' => 'endSessionEndpoint', '--postlogouturi' => 'postLogoutUri'] as $opt => $field) {
+                        if (is_string($found[$field] ?? null) && $found[$field] !== '') {
+                            $args[$opt] = $rehost($found[$field]);
+                        }
+                    }
+                    $run($oidc, $args);
+                    $say('sign-in provider gentian set to this realm and client secret');
+                }
+            }
+
+            // Mail: the accounts the platform provisioned, given this cluster's IMAP
+            // credential and, where the domain changed, the person's new address. An
+            // account a person added themselves is not touched.
+            $dir = '/etc/gentian-mail';
+            if (is_dir($dir) && ($export = $command('mail', 'mail:account:export'))) {
+                $update = $command('mail', 'mail:account:update');
+                $users = \OCP\Server::get(\OCP\IUserManager::class);
+                foreach (scandir($dir) as $key) {
+                    $path = "$dir/$key";
+                    if ($key[0] === '.' || !is_file($path)) {
+                        continue;
+                    }
+                    $addr = preg_replace('/_/', '@', $key, 1);
+                    $local = explode('@', $addr)[0];
+                    // The mailbox's users: those whose address it is, here or on the
+                    // domain the data came from, and one named after its local part.
+                    // Someone who signs in through the realm has the ID user_oidc derives
+                    // (--unique-uid), never the name, so only the address finds them.
+                    $owners = $users->getByEmail($addr);
+                    if ($src !== '') {
+                        $owners = array_merge($owners, $users->getByEmail("$local@$src"));
+                    }
+                    $uids = array_map(fn ($user) => $user->getUID(), $owners);
+                    if ($users->userExists($local)) {
+                        $uids[] = $local;
+                    }
+                    foreach (array_unique($uids) as $uid) {
+                        $accounts = json_decode($run($export, ['user-id' => $uid, '--output' => 'json']), true) ?: [];
+                        foreach ($accounts as $account) {
+                            $email = strtolower((string)($account['email'] ?? ''));
+                            if ($email !== strtolower($addr) && !($src !== '' && $email === strtolower("$local@$src"))) {
+                                continue;
+                            }
+                            $args = [
+                                'account-id' => (string)$account['id'],
+                                '--email' => $addr,
+                                '--imap-user' => $addr,
+                                '--imap-password' => rtrim((string)file_get_contents($path), "\n"),
+                                '--imap-host' => getenv('GENTIAN_IMAP_HOST') ?: 'imap.' . getenv('GENTIAN_RESTORE_TARGET_KERNEL_DOMAIN'),
+                                '--imap-port' => getenv('GENTIAN_IMAP_PORT') ?: '993',
+                                '--imap-ssl-mode' => getenv('GENTIAN_IMAP_SSL') ?: 'ssl',
+                            ];
+                            if (getenv('SMTP_HOST')) {
+                                $args['--smtp-host'] = getenv('SMTP_HOST');
+                                $args['--smtp-port'] = getenv('SMTP_PORT') ?: '587';
+                                // Postfix relays to another domain only for a
+                                // client that signed in, over STARTTLS.
+                                $args['--smtp-ssl-mode'] = 'tls';
+                                $args['--smtp-user'] = $addr;
+                                $args['--smtp-password'] = $args['--imap-password'];
+                            }
+                            if (strtolower((string)($account['name'] ?? '')) === $email) {
+                                $args['--name'] = $addr;
+                            }
+                            $run($update, $args);
+                            // mail:account:update sets the IMAP user only together with an
+                            // SMTP user, and without SMTP_HOST none is passed.
+                            if (strtolower((string)($account['imap']['user'] ?? '')) !== strtolower($addr)) {
+                                $mapper = \OCP\Server::get(\OCA\Mail\Db\MailAccountMapper::class);
+                                $row = $mapper->findById((int)$account['id']);
+                                $row->setInboundUser($addr);
+                                $mapper->save($row);
+                            }
+                            $say("mail account {$account['id']} of $uid set to this cluster's credential");
+                        }
+                    }
+                }
+            }
+        # Tells connected clients their cached view is stale; without it, desktop
+        # and mobile clients can keep serving pre-restore state.
+        - [php, /var/www/html/occ, "maintenance:data-fingerprint"]
+      verify: [php, /var/www/html/occ, status]
+  customization:
+    grade: A
+    rubricScore: 7
+    supportedRungs: [L0, L1, L3, L4]
+    ladderDocs: https://github.com/gentian-org/gentian-apps/blob/main/profiles/nextcloud/base/base-ce/customization.md
+    # How a tenant's addon selection becomes real. The upstream chart writes this to
+    # /docker-entrypoint-hooks.d/before-starting/helm.sh, so it runs inside the
+    # Nextcloud container on every start with occ, config and data already in place —
+    # no Job, no second copy of the DB and S3 wiring.
+    # richdocuments is inert without a Collabora server, so selecting it turns the
+    # subchart on. Deselecting removes it again and reclaims the 1Gi.
+    addonValues:
+      - whenAddon: richdocuments
+        values:
+          collabora:
+            enabled: true
+    addonActivation:
+      valuesPath: nextcloud.hooks.before-starting
+      script: |
+        #!/bin/sh
+        # Reconcile enabled apps to the tenant's selection. Idempotent by design: it
+        # re-runs on every pod start, which is how a changed selection converges.
+        set -eu
+        SELECTED="__GENTIAN_ADDON_IDS__"
+        STAGE=/usr/src/gentian-addons
+        APPS=/var/www/html/custom_apps
+        OCC="php /var/www/html/occ"
+
+        # Nothing below can run before Nextcloud is installed, and on a fresh
+        # volume this hook runs first — the entrypoint installs afterwards. occ
+        # answers every subcommand with "There are no commands defined in the
+        # ... namespace", and under set -eu the first unguarded one kills the
+        # container. That is a deadlock, not a slow start: the container has to
+        # survive this boot for Nextcloud to be installed at all, and it never
+        # does, so the tenant serves 500 forever.
+        #
+        # The app:enable calls tolerate it, the Collabora config:app:set calls do
+        # not, which is why this only bites when richdocuments is selected on a
+        # first install.
+        if ! $OCC status 2>/dev/null | grep -q "installed: true"; then
+          # Exiting alone would avoid the crash and leave the addons disabled
+          # until some later restart, so a first install would come up without
+          # Mail or Calendar and no signal as to why. The entrypoint installs
+          # Nextcloud moments after this hook returns, so wait for that in the
+          # background and re-run this same hook once occ works.
+          #
+          # Re-running the whole hook rather than a fragment of it: the script is
+          # idempotent by design — it re-runs on every pod start, which is how a
+          # changed addon selection converges — so replaying it is exactly what
+          # the next boot would have done anyway.
+          #
+          # Bounded at ten minutes so a failed install cannot leave a poller
+          # spinning for the lifetime of the pod.
+          echo "Nextcloud not installed yet — activating addons once the install completes."
+          (
+            i=0
+            while [ "$i" -lt 120 ]; do
+              i=$((i + 1))
+              sleep 5
+              if $OCC status 2>/dev/null | grep -q "installed: true"; then
+                sh "$0" || echo "warning: deferred addon activation failed"
+                exit 0
+              fi
+            done
+            echo "warning: Nextcloud did not become installed; addons not activated"
+          ) &
+          exit 0
+        fi
+
+        mkdir -p "$APPS"
+
+        # Copy in what was selected. The image stages addons outside the tree the
+        # entrypoint syncs, because its custom_apps copy only runs while that
+        # directory is still empty — so anything added to the image later would
+        # never reach an existing install. Copying here works on every start.
+        #
+        # A copy already on the volume is replaced when the image's is newer.
+        # Copying only what was missing kept an install on the addon versions it
+        # was first given: a newer image (security fixes among them) never
+        # reached it, because Nextcloud's own updater fetches from the App Store
+        # and a tenant has no way out to it. Never replaced by an older one.
+        # Same version: replaced when the image's patches changed.
+        version_of() {
+          sed -n 's:.*<version>\(.*\)</version>.*:\1:p' "$1/appinfo/info.xml" 2>/dev/null | head -n 1
+        }
+        patches_of() { cat "$1/.gentian-patches" 2>/dev/null || true; }
+        replaced=""
+        for id in $SELECTED; do
+          if [ -d "$STAGE/$id" ] && [ ! -d "$APPS/$id" ]; then
+            cp -a "$STAGE/$id" "$APPS/$id"
+          elif [ -d "$STAGE/$id" ]; then
+            staged=$(version_of "$STAGE/$id")
+            have=$(version_of "$APPS/$id")
+            newest=$(printf '%s\n%s\n' "$have" "$staged" | sort -V | tail -n 1)
+            if [ -n "$staged" ] && [ "$staged" != "$have" ] && [ "$newest" = "$staged" ]; then
+              rm -rf "$APPS/$id"
+              cp -a "$STAGE/$id" "$APPS/$id"
+              echo "$id $have -> $staged"
+              replaced="$replaced $id"
+            elif [ "$staged" = "$have" ] && [ "$(patches_of "$STAGE/$id")" != "$(patches_of "$APPS/$id")" ]; then
+              rm -rf "$APPS/$id"
+              cp -a "$STAGE/$id" "$APPS/$id"
+              echo "$id $have: patches changed"
+            fi
+          fi
+          $OCC app:enable "$id" || echo "warning: could not enable $id"
+        done
+        # A replaced addon's database steps, before the web server starts:
+        # Nextcloud refuses to serve while an app's code is ahead of its schema.
+        if [ -n "$replaced" ]; then
+          $OCC upgrade || echo "warning: occ upgrade failed after replacing$replaced"
+        fi
+
+        # Anything staged but no longer selected goes back to disabled. Driven by the
+        # image's staging directory, so the container derives this itself — user_oidc
+        # ships in apps/ and is deliberately out of reach. app:disable keeps the app's
+        # data, so re-selecting restores it intact.
+        for dir in "$STAGE"/*/; do
+          [ -d "$dir" ] || continue
+          id=$(basename "$dir")
+          case " $SELECTED " in *" $id "*) continue ;; esac
+          $OCC app:disable "$id" || echo "warning: could not disable $id"
+        done
+
+        # --- Collabora / WOPI wiring -------------------------------------------------
+        # This has to run *after* the app:enable loop above, and it used to run before
+        # it: the wiring lived in the hook body, and the activation script is appended
+        # to that same hook. So on the boot that first selected richdocuments the guard
+        # saw the app still disabled, skipped the fetch, and never came back to it.
+        #
+        # What the fetch does matters here. richdocuments caches Collabora's discovery
+        # XML, and DiscoveryService::get() returns null on a cold cache rather than
+        # fetching one; only an explicit fetch -- which is what activate-config does --
+        # ever fills it. So a single missed run is permanent, and every document open
+        # then dies in WOPI\Parser as "Call to a member function xpath() on false",
+        # which the Files UI reports as "There is no plugin available to display this
+        # file type".
+        case " $SELECTED " in
+          *" richdocuments "*)
+            COLLABORA_INTERNAL="http://nextcloud-collabora.${TENANT_NAMESPACE}.svc.cluster.local:9980"
+            COLLABORA_PUBLIC="https://nextcloud.${TENANT_DOMAIN}"
+            NEXTCLOUD_CALLBACK="http://nextcloud.${TENANT_NAMESPACE}.svc.cluster.local:8080"
+
+            $OCC config:app:set richdocuments wopi_url --value="$COLLABORA_INTERNAL"
+            $OCC config:app:set richdocuments public_wopi_url --value="$COLLABORA_PUBLIC"
+            $OCC config:app:set richdocuments doc_format --value="odf"
+            $OCC config:app:set richdocuments wopi_callback_url --value="$NEXTCLOUD_CALLBACK"
+
+            # Collabora starts alongside us, so early attempts fail for a legitimate
+            # reason and retrying is the fix. activate-config exits non-zero when it
+            # cannot reach discovery or capabilities; the old code sent that to
+            # `|| true`, which is how a startup race became a permanently broken
+            # tenant. In the background, as the deferred activation above is: each
+            # attempt waits out its own connect timeout, so a cold Collabora held
+            # the web server back for minutes when this ran in line. Bounded at
+            # ten minutes so a Collabora that never arrives leaves no poller
+            # behind -- the cron sidecar re-fetches from then on.
+            (
+              i=0
+              while [ "$i" -lt 120 ]; do
+                if $OCC richdocuments:activate-config --callback-url="$NEXTCLOUD_CALLBACK"; then
+                  exit 0
+                fi
+                i=$((i + 1))
+                sleep 5
+              done
+              echo "ERROR: could not reach Collabora at $COLLABORA_INTERNAL after ten minutes." >&2
+              echo "ERROR: office documents will not open until the discovery fetch succeeds." >&2
+            ) &
+            ;;
+        esac
+
+        # --- Talk / TURN wiring ------------------------------------------------------
+        # The platform's TURN edge, from turn-credentials-nextcloud-base-ce, which
+        # exists while Talk is selected. TLS is its own entry: another port. Talk
+        # deselected, the entries go, so its secret is not left behind.
+        T=/etc/gentian-turn
+        case " $SELECTED " in
+          *" spreed "*)
+            if [ -s "$T/TURN_SECRET" ]; then
+              H=$(cat "$T/TURN_SERVER"); K=$(cat "$T/TURN_SECRET")
+              $OCC config:app:set spreed stun_servers --value="[\"$H:$(cat "$T/TURN_PORT")\"]" || true
+              $OCC config:app:set spreed turn_servers --value="[{\"schemes\":\"turn\",\"server\":\"$H:$(cat "$T/TURN_PORT")\",\"secret\":\"$K\",\"protocols\":\"udp,tcp\"},{\"schemes\":\"turns\",\"server\":\"$H:$(cat "$T/TURNS_PORT")\",\"secret\":\"$K\",\"protocols\":\"tcp\"}]" || true
+            else
+              echo "warning: Talk has no TURN server from the platform" >&2
+            fi
+            ;;
+          *)
+            $OCC config:app:delete spreed turn_servers >/dev/null 2>&1 || true
+            $OCC config:app:delete spreed stun_servers >/dev/null 2>&1 || true
+            ;;
+        esac
+    configure:
+      hotReload: false
+    dropIns:
+      - name: config
+        path: /var/www/html/config
+        format: files
+        source: configMap
+        maxBytes: 262144
+        upstreamDocumented: true
+        tenantEditable: false      # config/*.config.php is executable PHP
+      - name: theming
+        path: /var/www/html/themes/gentian
+        format: files
+        source: configMap
+        upstreamDocumented: true
+        tenantEditable: true
+        maxBytes: 262144
+    extension:
+      mechanism: nextcloud-app
+      delivery: [app-store-api, image-layer]
+      registry: https://apps.nextcloud.com
+      apiStability: stable
+      apiDocs: https://docs.nextcloud.com/server/stable/developer_manual/
+      perTenantAddons: true
+      testMatrix: ["31"]
+    publishes:
+      apis:
+        - contract: file-store
+          protocol: webdav
+          path: /remote.php/dav
+          auth: oidc-token-exchange
+        - contract: filepicker
+          protocol: http-json
+          spec: ocs
+          path: /ocs/v2.php
+          auth: oidc-token-exchange
+    repackage:
+      chartOwnership: upstream
+    patch:
+      allowed: false
+      seriesPath: patches/series
+      requiresApproval: platform-team
+    fork:
+      allowed: false
+  launch: tile
+---
+# OIDC pack for the public Nextcloud Base profile.
+apiVersion: gentianos.io/v1alpha1
+kind: OIDCPackCatalog
+metadata:
+  name: nextcloud-base-ce-oidc
+  labels:
+    gentianos.io/profile-name: nextcloud-base-ce
+spec:
+  mapperTemplates:
+    gentian_useruuid:
+      protocolMapper: oidc-usermodel-attribute-mapper
+      config:
+        user.attribute: entryUUID
+        claim.name: gentian_useruuid
+        jsonType.label: String
+        id.token.claim: "true"
+        access.token.claim: "true"
+        userinfo.token.claim: "true"
+    gentian_username:
+      # The Keycloak username, which people cannot change themselves. The realm
+      # stores no "uid" attribute; reading one left the claim out of the token.
+      # Keycloak lists the username among a user's attributes.
+      protocolMapper: oidc-usermodel-attribute-mapper
+      config:
+        user.attribute: username
+        claim.name: gentian_username
+        jsonType.label: String
+        id.token.claim: "true"
+        access.token.claim: "true"
+        userinfo.token.claim: "true"
+    email:
+      protocolMapper: oidc-usermodel-property-mapper
+      config:
+        # The USERNAME, not the email field. Keycloak's password reset mails the
+        # email field and can be pointed at nothing else, so that field holds the
+        # user's recovery address — a personal inbox they can still read when
+        # locked out. The workspace address is the username
+        # (christian@corp.example is the login and the mailbox), which is what
+        # this app should receive as the user's identity. Reading the field here
+        # handed the app a personal address instead.
+        user.attribute: username
+        claim.name: email
+        jsonType.label: String
+        id.token.claim: "true"
+        access.token.claim: "true"
+        userinfo.token.claim: "true"
+        introspection.token.claim: "true"
+  packs:
+    gentian-nextcloud-base-ce:
+      scopeName: gentian-nextcloud-base-ce-scope
+      scopeDescription: "Scope for Gentian Nextcloud Base app instances."
+      clientRole: gentian-nextcloud-base-ce-access-control
+      entitlementGroup: managed-by-attribute-FileshareBase
+      publicClient: false
+      fullScopeAllowed: false
+      defaultScopes:
+        - profile
+        - email
+        - roles
+        - web-origins
+        - acr
+      mappers:
+        - gentian_useruuid
+        - gentian_username
+        - email
