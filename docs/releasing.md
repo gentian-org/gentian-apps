@@ -17,6 +17,7 @@ catalog build, chart lint and packaging, image builds. What differs is what is p
 |---|---|---|---|
 | Image | `IMAGE_TAG` from its `images/<dir>/versions.env`, and the commit sha | `develop-<sha7>` only | built, not pushed |
 | Chart | the version in `Chart.yaml` | `<version>-develop.<sha7>`, immutable, and `<version>-develop`, moving, its `appVersion` naming the immutable one | packaged or linted, not pushed |
+| Upstream chart (`charts/<name>/UPSTREAM`) | upstream's `.tgz` at upstream's version, unchanged, signed; once per version | the same, from either branch | downloaded and checked, not pushed |
 | Catalog | `https://gentian-org.github.io/gentian-apps/` | `https://gentian-org.github.io/gentian-apps/develop/` | built and checked, not published |
 
 `<sha7>` is the first seven characters of the commit. A develop name can never be a release's
@@ -91,9 +92,9 @@ combines pieces that exist; a new channel adds one piece.
 
 | Answer | Field | Pieces |
 |---|---|---|
-| Where releases are listed | `source` | `github-releases`, `github-tags`, `oci` |
+| Where releases are listed | `source` | `github-releases`, `github-tags`, `oci`, `helm` (a chart in a Helm repository; its pin is `charts/<name>/UPSTREAM`) |
 | Where the catalog pins it | `versionFile`, `key` | a variable of an env file; a dotted path in a YAML file such as a chart's `values.yaml`. The value is a bare version (`0.18.1`), a tag (`8.1.11-alpine`) or an image reference (`repository:tag@sha256:…`). |
-| How a release is verified | `checksum`, `checksumKey` | `upstream-checksum-file` and `sha256-of-asset` for a release asset, `commit` for a tag, `digest` for an image |
+| How a release is verified | `checksum`, `checksumKey` | `upstream-checksum-file` and `sha256-of-asset` for a release asset or a chart, `commit` for a tag, `digest` for an image |
 
 An image tag keeps its flavor: a pin of `1.7.7-apache-nonroot` follows only tags that end in
 `-apache-nonroot`, and `v20.1.0` only tags that start with `v`.

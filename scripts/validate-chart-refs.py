@@ -51,6 +51,13 @@ def charts_this_repo_builds() -> dict[str, tuple[str, pathlib.Path]]:
             data = yaml.safe_load(path.read_text()) or {}
             if data.get("name"):
                 found[data["name"]] = (str(data.get("version", "")), path)
+    # An upstream chart mirrored here (scripts/mirror-charts.py).
+    for path in REPO.glob("charts/*/UPSTREAM"):
+        pin = dict(
+            line.split("=", 1) for line in path.read_text().splitlines() if line[:1].isalpha() and "=" in line
+        )
+        if pin.get("CHART_NAME"):
+            found[pin["CHART_NAME"].strip()] = (pin.get("CHART_VERSION", "").strip(), path)
     return found
 
 

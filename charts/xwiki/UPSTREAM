@@ -1,0 +1,10 @@
+# XWiki's Helm chart, by XWiki SAS, LGPL-2.1.
+# Mirrored unchanged into oci://ghcr.io/gentian-org/charts by Apps CI
+# (scripts/mirror-charts.py): the download must have CHART_SHA256, and its
+# provenance file must be signed by the publisher's key, upstream-key.asc.
+# Profiles install the mirror. scripts/upstream.py moves the version and the
+# checksum.
+CHART_REPOSITORY=https://xwiki-contrib.github.io/xwiki-helm
+CHART_NAME=xwiki
+CHART_VERSION=1.6.8
+CHART_SHA256=dcf64d918b1a1dc2eb7fd20e311ac040d79f0185516d0a149bb59d327d210e64

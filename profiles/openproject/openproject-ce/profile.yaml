@@ -28,13 +28,24 @@ metadata:
     gentianos.io/profile-name: openproject-ce
     gentianos.io/profile-family: openproject
     gentianos.io/profile-edition: ce
-  annotations:
-    gentianos.io/upstream-none: "an upstream Helm chart (openproject from https://charts.openproject.org); scripts/upstream.py follows no Helm chart yet"
 spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.11-dev"
+  version: "0.5.12-dev"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum. The chart
+  # is installed from our mirror of it (charts/openproject/UPSTREAM).
+  upstream:
+    - name: openproject-chart
+      source: helm
+      repository: https://charts.openproject.org
+      asset: openproject
+      versionFile: charts/openproject/UPSTREAM
+      key: CHART_VERSION
+      checksum: sha256-of-asset
+      checksumKey: CHART_SHA256
+      maintainer: brandli
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -58,7 +69,7 @@ spec:
             memory: 3840Mi
             cpu: '2'
     chart:
-      repository: "https://charts.openproject.org/"
+      repository: "oci://ghcr.io/gentian-org/charts"
       name: openproject
       version: "12.0.0"
 

@@ -46,12 +46,24 @@ metadata:
   annotations:
     # Not offered: it comes with Element.
     gentianos.io/store-listed: "false"
-    gentianos.io/upstream-none: "an upstream Helm chart (matrix-synapse from https://ananace.gitlab.io/charts); scripts/upstream.py follows no Helm chart yet"
 spec:
   classes:
     - app
   trustTier: experimental
-  version: "0.1.6-dev"
+  version: "0.1.7-dev"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum. The chart
+  # is installed from our mirror of it (charts/matrix-synapse/UPSTREAM).
+  upstream:
+    - name: matrix-synapse-chart
+      source: helm
+      repository: https://ananace.gitlab.io/charts
+      asset: matrix-synapse
+      versionFile: charts/matrix-synapse/UPSTREAM
+      key: CHART_VERSION
+      checksum: sha256-of-asset
+      checksumKey: CHART_SHA256
+      maintainer: brandli
   launch: none
   package:
     # Requests per tenant size, merged over extraValues: small is what
@@ -72,7 +84,7 @@ spec:
               cpu: 400m
               memory: 512Mi
     chart:
-      repository: "https://ananace.gitlab.io/charts"
+      repository: "oci://ghcr.io/gentian-org/charts"
       name: "matrix-synapse"
       version: "3.12.30"
 

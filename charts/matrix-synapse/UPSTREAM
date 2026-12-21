@@ -1,0 +1,8 @@
+# Synapse's Helm chart, by Alexander Olofsson (ananace), Apache-2.0.
+# Mirrored unchanged into oci://ghcr.io/gentian-org/charts by Apps CI
+# (scripts/mirror-charts.py): the download must have CHART_SHA256. Profiles
+# install the mirror. scripts/upstream.py moves the version and the checksum.
+CHART_REPOSITORY=https://ananace.gitlab.io/charts
+CHART_NAME=matrix-synapse
+CHART_VERSION=3.12.30
+CHART_SHA256=3a39f859d2c827aafd7027593450a979290be2375366f2d96c884868f586c54f
