@@ -18,7 +18,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.4-dev"
+  version: "0.5.5-dev"
   requires:
     # The oldest platform version line this build runs on (docs/profile-bundles.md).
     platform: ">=0.5"
@@ -38,7 +38,7 @@ spec:
       asset: spreed-v{version}.tar.gz
       versionFile: images/nextcloud/versions.env
       key: SPREED_VERSION
-      series: 24.x
+      series: 25.x
       checksum: sha256-of-asset
       checksumKey: SPREED_SHA256
       maintainer: brandli

@@ -108,7 +108,7 @@ before(async () => {
     })).body).ocs.data.token;
 
     // The profile's start hook, as the chart runs it on every start, and a
-    // start after it: the session's name is read when PHP loads base.php.
+    // start after it: the session's name is read when PHP loads lib/OC.php.
     execFileSync('docker', ['exec', '-i', names.app, 'bash', '-s'],
         { input: VALUES.nextcloud.hooks['before-starting'], stdio: ['pipe', 'pipe', 'pipe'], timeout: 300000 });
     setup.docker('restart', names.app);

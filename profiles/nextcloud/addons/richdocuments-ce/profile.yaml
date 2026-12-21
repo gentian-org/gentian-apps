@@ -18,7 +18,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.4-dev"
+  version: "0.5.5-dev"
   requires:
     # The oldest platform version line this build runs on (docs/profile-bundles.md).
     platform: ">=0.5"
@@ -32,7 +32,7 @@ spec:
       asset: richdocuments-v{version}.tar.gz
       versionFile: images/nextcloud/versions.env
       key: RICHDOCUMENTS_VERSION
-      series: 11.x
+      series: 12.x
       checksum: sha256-of-asset
       checksumKey: RICHDOCUMENTS_SHA256
       maintainer: brandli
