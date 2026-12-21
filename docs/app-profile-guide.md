@@ -536,6 +536,12 @@ One entry of each kind:
 - The profile keeps naming the released chart and the released `IMAGE_TAG` until someone
   points it at the develop builds ([releasing.md](releasing.md#what-ci-publishes-from-where)).
 
+**Security findings come from the same entries.** Every night each pinned image is scanned and
+each GitHub source is matched against its repository's advisories; a newer release in the
+`series` that fixes a HIGH or CRITICAL finding is taken at once, whatever its age, unless the
+entry has a `hold` ([releasing.md](releasing.md#security-updates)). An entry needs nothing
+more for this: a pin with an exact version and digest is what makes the scan exact.
+
 What an upstream project can publish to make its releases easy to follow is in
 [upstream-release-guide.md](upstream-release-guide.md). Every field of `spec.upstream` as the
 platform defines it is in gentian-os `docs/guides/custom-catalogs.md` §4.1.

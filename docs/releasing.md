@@ -83,6 +83,7 @@ pinned and how a release is verified. `scripts/upstream.py` reads it and runs
 |---|---|
 | every day | The dashboard issue **Upstream** (label `upstream-update`): per source, the version pinned, the newest release, the newest one that is due, whether it is held, whether upstream moved the pinned tag, and when the pinned release line ends, for the products [endoflife.date](https://endoflife.date) lists (`END_OF_LIFE` in the script names them). |
 | the 1st of every month | One pull request into `develop`, from the branch `upstream/updates`, with every update that is due. A release is due once it is seven days old. |
+| every night | Security findings in what is pinned, and a pull request at once for a release that fixes one: [Security updates](#security-updates). |
 | by hand | Either of the two, now. |
 
 An entry is three independent answers, and the script has one piece per answer. A new app
@@ -141,6 +142,40 @@ Locally, with updatecli on `PATH` and `GITHUB_TOKEN` set:
 ```bash
 python3 scripts/upstream.py report                    # prints the dashboard
 python3 scripts/upstream.py apply --apps roundcube    # writes what is due into the working tree
+```
+
+### Security updates
+
+Every night `.github/workflows/upstream-security.yaml` runs `scripts/upstream.py security`: what
+is known to be wrong, at HIGH or CRITICAL, with each release the catalog pins.
+
+| Source | Findings | Fixed by |
+|---|---|---|
+| `oci` | [Trivy](https://trivy.dev)'s scan of the pinned image, by digest | upstream's newest release in the source's `series` when its scan no longer has the finding; a rebuild of the pinned tag (same version, new digest) the same way |
+| `github-releases`, `github-tags` | the repository's published security advisories whose version range holds the pinned version | upstream's newest release in the `series` when it is outside every range |
+
+Every finding is a code scanning alert in the repository's Security tab, tool `upstream`, at
+the line of the pin on `develop`; it says what carries it, and what fixes it or that nothing
+does yet. An alert closes when a later run no longer finds it.
+
+A finding that a release fixes opens a pull request at once, whatever the release's age, from
+the branch `upstream/security`, with the same follow-up changes and as the same GitHub App as
+the monthly one. A source with a `hold`, and one that moves together with another source not at
+the same version yet, are reported and never moved. A run that finds the open pull request
+already holding the same change does not push it again, so its checks and reviews stay.
+
+By hand, for some apps or all:
+
+```bash
+gh workflow run upstream-security.yaml -f apps=roundcube
+```
+
+Locally, with updatecli and Trivy on `PATH` (or `UPDATECLI`, `TRIVY`) and `GITHUB_TOKEN` set:
+
+```bash
+python3 scripts/upstream.py security --apps roundcube              # prints the findings per source
+python3 scripts/upstream.py security --apps roundcube --apply      # writes the releases that fix one
+python3 scripts/upstream.py security --sarif findings.sarif        # the alerts, as uploaded
 ```
 
 ## Two catalogs, one site

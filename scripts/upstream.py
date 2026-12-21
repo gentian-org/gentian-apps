@@ -33,6 +33,15 @@ every chart whose image or values changed.
                    starts. An update that breaks by the source's scheme (a new
                    major; with semver-0 also a new 0.x minor) is named in the
                    title.
+  security         every HIGH and CRITICAL finding in what is pinned:
+                   images scanned with Trivy (on PATH, or at $TRIVY),
+                   GitHub sources matched against their repository's
+                   advisories. Whether upstream's newest release in the
+                   series is without it, or a rebuild of the pinned image.
+                   --sarif FILE writes the findings for GitHub's code
+                   scanning; --apply writes the releases that fix one, of any
+                   age; --pull-request also opens their pull request from the
+                   branch upstream/security.
   verify           prints the checksum of one release (used by the manifests).
 
 A profile may also name the release line it is on, where upstream starts a
@@ -1041,7 +1050,332 @@ def write_issue(text: str) -> None:
         )
 
 
+# ── Security: findings a newer release fixes ───────────────────────────────
+#
+# Every night, apart from the monthly pull request: what is known to be wrong
+# with each pinned release, and whether upstream's newest release in the
+# source's series is without it. Such a release is taken at once, whatever
+# its age. An image is scanned with Trivy, pinned and newest; a GitHub
+# source is matched against its repository's published advisories.
+
+SECURITY_BRANCH = "upstream/security"
+SEVERITIES = ("CRITICAL", "HIGH")
+# GitHub sorts code scanning alerts by this score (CVSS-like).
+SECURITY_SEVERITY = {"CRITICAL": "9.5", "HIGH": "8.0"}
+ADVISORIES = "https://api.github.com/repos/{repository}/security-advisories?state=published&per_page=100"
+
+
+def trivy() -> str:
+    found = os.environ.get("TRIVY") or shutil.which("trivy")
+    if not found:
+        sys.exit("trivy is not on PATH; set TRIVY to it")
+    return found
+
+
+def scan(ref: str) -> dict[str, dict]:
+    """The HIGH and CRITICAL vulnerabilities Trivy finds in an image, by id,
+    with the packages that carry each."""
+    done = subprocess.run(
+        [
+            trivy(),
+            "image",
+            "--quiet",
+            "--format",
+            "json",
+            "--scanners",
+            "vuln",
+            "--severity",
+            ",".join(SEVERITIES),
+            ref,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=1800,
+    )
+    if done.returncode:
+        raise OSError(f"trivy could not scan {ref}: {done.stderr.strip()[-200:]}")
+    found: dict[str, dict] = {}
+    for result in json.loads(done.stdout).get("Results") or []:
+        for v in result.get("Vulnerabilities") or []:
+            item = found.setdefault(
+                v["VulnerabilityID"],
+                {
+                    "id": v["VulnerabilityID"],
+                    "severity": v.get("Severity", "HIGH"),
+                    "title": v.get("Title") or "",
+                    "url": v.get("PrimaryURL") or "",
+                    "packages": [],
+                },
+            )
+            if SEVERITIES.index(v.get("Severity", "HIGH")) < SEVERITIES.index(item["severity"]):
+                item["severity"] = v["Severity"]
+            fixed = f", fixed in {v['FixedVersion']}" if v.get("FixedVersion") else ", no fix yet"
+            package = f"{v['PkgName']} {v.get('InstalledVersion', '')}{fixed}"
+            if package not in item["packages"]:
+                item["packages"].append(package)
+    return found
+
+
+def loose_key(version: str) -> tuple[int, ...]:
+    """A version's numbers, padded to three: v1.2 is (1, 2, 0)."""
+    found = re.match(r"v?(\d+(?:\.\d+)*)", version.strip())
+    numbers = [int(x) for x in found.group(1).split(".")] if found else [0]
+    return tuple((numbers + [0, 0, 0])[: max(3, len(numbers))])
+
+
+def affects(spans: str, version: str) -> bool:
+    """version is in a range as GitHub's advisories write it:
+    ">= 0.13.0, < 0.13.5", "<= 2.1", "= 1.0.0"."""
+    ops = {
+        ">=": lambda a, b: a >= b,
+        "<=": lambda a, b: a <= b,
+        ">": lambda a, b: a > b,
+        "<": lambda a, b: a < b,
+        "=": lambda a, b: a == b,
+    }
+    have = loose_key(version)
+    for part in spans.split(","):
+        found = re.fullmatch(r"\s*(>=|<=|>|<|=)?\s*(\S+)\s*", part)
+        if not found:
+            return False
+        if not ops[found.group(1) or "="](have, loose_key(found.group(2))):
+            return False
+    return True
+
+
+def advisories(repository: str, cache: dict[str, list]) -> list[dict]:
+    """A GitHub repository's published HIGH and CRITICAL advisories, with
+    the version ranges each affects."""
+    if repository not in cache:
+        headers = {"User-Agent": "upstream-check", "Accept": "application/vnd.github+json"}
+        if os.environ.get("GITHUB_TOKEN"):
+            headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+        request = urllib.request.Request(ADVISORIES.format(repository=repository), headers=headers)
+        with urllib.request.urlopen(request, timeout=120) as answer:
+            listed = json.load(answer)
+        cache[repository] = [
+            {
+                "id": a["ghsa_id"],
+                "severity": a["severity"].upper(),
+                "title": a.get("summary") or "",
+                "url": a.get("html_url") or "",
+                "cve": a.get("cve_id") or "",
+                "ranges": [
+                    v["vulnerable_version_range"]
+                    for v in a.get("vulnerabilities") or []
+                    if v.get("vulnerable_version_range")
+                ],
+            }
+            for a in listed
+            if (a.get("severity") or "").upper() in SEVERITIES
+        ]
+    return cache[repository]
+
+
+def image_ref(entry: dict, version: str) -> str:
+    pin = pinned(entry)
+    return f"{entry['repository']}:{pin['prefix']}{version}{pin['suffix']}"
+
+
+def security(chosen: list[dict]) -> tuple[list[dict], list[tuple[dict, str]], list[str]]:
+    """Every HIGH and CRITICAL finding in what the catalog pins, each with
+    what fixes it; the pins to move, as (entry, version); and what could not
+    be read. A held source, and one that moves together with another that is
+    not at the same version yet, are reported and not moved."""
+    rows = survey(chosen, None)
+    findings: list[dict] = []
+    moves: dict[str, tuple[dict, str]] = {}
+    errors: list[str] = []
+    known: dict[str, list] = {}
+    for r in rows:
+        e = r["entry"]
+        if r["error"]:
+            errors.append(f"{pipeline_name(e)}: {r['error']}")
+            continue
+        pin = pinned(e)
+        movable = not e.get("hold") and not r["waits"]
+        ahead = bool(r["newest"]) and core_key(r["newest"]) > core_key(r["pinned"])
+        newer = r["due"] if is_due(r) else r["newest"] if ahead else ""
+        # What would fix it: a newer release, or the pinned one rebuilt.
+        then = newer or (r["pinned"] if r["moved"] and e["source"] == "oci" else "")
+        why = f"held: {e['hold']['reason']}" if e.get("hold") else f"waits: {r['waits']}" if r["waits"] else ""
+        try:
+            if e["source"] == "oci":
+                now = scan(f"{e['repository']}@{pin['checksum']}")
+                after = scan(image_ref(e, then)) if now and then else None
+                found = [{**f, "fixed": after is not None and f["id"] not in after} for f in now.values()]
+            else:
+                found = [
+                    {
+                        **a,
+                        "packages": [f"{e['repository']} {r['pinned']}"],
+                        "fixed": bool(then) and not any(affects(x, then) for x in a["ranges"]),
+                    }
+                    for a in advisories(e["repository"], known)
+                    if any(affects(x, r["pinned"]) for x in a["ranges"])
+                ]
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            errors.append(f"{pipeline_name(e)}: {err}")
+            continue
+        for f in found:
+            if not f["fixed"]:
+                f["state"] = f"not fixed in {then}" if then else "no newer release yet"
+            elif then == r["pinned"]:
+                f["state"] = f"fixed by upstream's rebuild of {r['pinned']}" + (f"; not taken, {why}" if why else "")
+            else:
+                f["state"] = f"fixed in {then}" + (f"; not taken, {why}" if why else "")
+            findings.append({**f, "entry": e, "pinned": r["pinned"]})
+        if movable and any(f["fixed"] for f in found):
+            moves[pipeline_name(e)] = (e, then)
+    # One release seen twice moves as one: the partners of a moved entry
+    # move to the same version, which survey made sure they have.
+    by_name = {pipeline_name(r["entry"]): r for r in rows}
+    for group in lockstep(chosen):
+        names = [pipeline_name(e) for e in group]
+        hit = [moves[n][1] for n in names if n in moves]
+        if hit:
+            for n in names:
+                if not by_name[n]["entry"].get("hold") and core_key(hit[0]) > core_key(by_name[n]["pinned"]):
+                    moves[n] = (by_name[n]["entry"], hit[0])
+    return findings, list(moves.values()), errors
+
+
+def pin_line(entry: dict) -> int:
+    """The line of the version file that holds the pin."""
+    text = (REPO / entry["versionFile"]).read_text()
+    if entry["versionFile"].endswith((".yaml", ".yml")):
+        found = re.search(yaml_line(entry["key"], pinned(entry)["raw"]), text)
+    else:
+        found = re.search(rf"(?m)^{re.escape(entry['key'])}=", text)
+    return text.count("\n", 0, found.start()) + 1 if found else 1
+
+
+def sarif(findings: list[dict]) -> dict:
+    """The findings as SARIF, for GitHub's code scanning: one alert per
+    finding, at the line of the pin."""
+    rules: dict[str, dict] = {}
+    results = []
+    for f in findings:
+        e = f["entry"]
+        rule = rules.setdefault(
+            f["id"],
+            {
+                "id": f["id"],
+                "shortDescription": {"text": (f["title"] or f["id"])[:200]},
+                "helpUri": f["url"] or f"https://github.com/advisories?query={f['id']}",
+                "properties": {"tags": ["security", "upstream"], "security-severity": SECURITY_SEVERITY[f["severity"]]},
+            },
+        )
+        if float(SECURITY_SEVERITY[f["severity"]]) > float(rule["properties"]["security-severity"]):
+            rule["properties"]["security-severity"] = SECURITY_SEVERITY[f["severity"]]
+        what = "; ".join(f["packages"][:5]) + (f" and {len(f['packages']) - 5} more" if len(f["packages"]) > 5 else "")
+        results.append(
+            {
+                "ruleId": f["id"],
+                "level": "error",
+                "message": {
+                    "text": f"{f['id']} ({f['severity']}) in {e['repository']} {f['pinned']}, pinned for "
+                    f"{e['profile']}: {what}. {f['state'][0].upper()}{f['state'][1:]}."
+                },
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": e["versionFile"]},
+                            "region": {"startLine": pin_line(e)},
+                        }
+                    }
+                ],
+                "partialFingerprints": {"upstreamFinding/v1": f"{e['profile']}/{e['name']}/{f['id']}"},
+            }
+        )
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "upstream",
+                        "informationUri": "https://github.com/gentian-org/gentian-apps/blob/develop/scripts/upstream.py",
+                        "rules": list(rules.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+
+
+def security_summary(findings: list[dict], moves: list[tuple[dict, str]]) -> list[str]:
+    """Per source with findings: how many, how many critical, and what fixes them."""
+    out = []
+    by: dict[str, list[dict]] = {}
+    for f in findings:
+        by.setdefault(pipeline_name(f["entry"]), []).append(f)
+    moving = {pipeline_name(e): v for e, v in moves}
+    for name, items in sorted(by.items()):
+        critical = sum(1 for f in items if f["severity"] == "CRITICAL")
+        fixed = sum(1 for f in items if f["fixed"])
+        line = f"{name} {items[0]['pinned']}: {len(items)} finding(s), {critical} critical, {fixed} fixed upstream"
+        if name in moving:
+            line += f"; moves to {moving[name]}"
+        out.append(line)
+    return out
+
+
+def security_pull_request(findings: list[dict], moves: list[tuple[dict, str]], followed: list[str]) -> None:
+    moving = {pipeline_name(e) for e, _ in moves}
+    fixes: dict[str, list[dict]] = {}
+    for f in findings:
+        if f["fixed"] and pipeline_name(f["entry"]) in moving:
+            fixes.setdefault(pipeline_name(f["entry"]), []).append(f)
+    title = "Upstream security updates: " + ", ".join(dict.fromkeys(f"{e['family']} {v}" for e, v in moves))
+    body = [
+        "Upstream releases that fix HIGH or CRITICAL findings in what the catalog pins "
+        "(`scripts/upstream.py security`). They are taken whatever their age.",
+        "",
+        "| App | Source | From | To | Fixes |",
+        "|---|---|---|---|---|",
+    ]
+    for e, version in moves:
+        items = sorted(fixes.get(pipeline_name(e), []), key=lambda f: (SEVERITIES.index(f["severity"]), f["id"]))
+        ids = ", ".join(f"[{f['id']}]({f['url']})" if f["url"] else f["id"] for f in items[:8])
+        if len(items) > 8:
+            ids += f" and {len(items) - 8} more"
+        to = source_link(e, version) + (" (rebuilt)" if version == pinned(e)["core"] else "")
+        ids = ids or "moves with the source beside it"
+        body.append(f"| {e['family']} | {e['name']} | {pinned(e)['core']} | {to} | {ids} |")
+    body += [
+        "",
+        "Each version comes with its checksum, read from upstream when this was written. What follows from them:",
+        "",
+        *[f"- {line}" for line in followed],
+        "",
+        "Every finding, fixed or not, is in the Security tab (code scanning, tool `upstream`).",
+        "",
+        "Review: read the release notes of every new version, and check the app in a develop cluster.",
+    ]
+    message = "fix(upstream): take upstream releases that fix security findings"
+    open_pull_request(SECURITY_BRANCH, title, "\n".join(body), message)
+
+
 # ── Apply and pull request ─────────────────────────────────────────────────
+
+
+def write_pins(targets: list[tuple[dict, str]]) -> list[str]:
+    """Writes each entry's pin at the version given, with the checksum
+    upstream gives for it now, and what follows. The pinned version again
+    takes a rebuilt image's new digest."""
+    due = [e for e, _ in targets]
+    before = {pipeline_name(e): pinned(e) for e in due}
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp)
+        render(due, out, exact={pipeline_name(e): v for e, v in targets}, write=True)
+        code, _ = run("apply", out)
+    if code:
+        raise SystemExit(f"updatecli apply ended with {code}; the working tree may hold part of the updates")
+    return follow(before, due)
 
 
 def apply(chosen: list[dict], min_age: str | None) -> tuple[list[dict], list[str]]:
@@ -1051,15 +1385,7 @@ def apply(chosen: list[dict], min_age: str | None) -> tuple[list[dict], list[str
     rows = [r for r in survey(live, min_age) if is_due(r)]
     if not rows:
         return [], []
-    due = [r["entry"] for r in rows]
-    before = {pipeline_name(e): pinned(e) for e in due}
-    with tempfile.TemporaryDirectory() as tmp:
-        out = pathlib.Path(tmp)
-        render(due, out, exact={pipeline_name(r["entry"]): r["due"] for r in rows}, write=True)
-        code, _ = run("apply", out)
-    if code:
-        raise SystemExit(f"updatecli apply ended with {code}; the working tree may hold part of the updates")
-    return rows, follow(before, due)
+    return rows, write_pins([(r["entry"], r["due"]) for r in rows])
 
 
 def git(*args: str) -> str:
@@ -1091,14 +1417,31 @@ def pull_request(rows: list[dict], followed: list[str]) -> None:
         "",
         "Review: read the release notes of every breaking update, and check the app in a develop cluster.",
     ]
+    open_pull_request(BRANCH, title, "\n".join(body), "chore(upstream): update to upstream releases")
+
+
+def same_as_pushed(branch: str, changed: list[str]) -> bool:
+    """The branch as pushed already holds these files as they are now, and
+    nothing else: pushing again would only start its checks over."""
+    if subprocess.run(["git", "fetch", "--depth", "2", "origin", branch], cwd=REPO, capture_output=True, check=False).returncode:
+        return False
+    theirs = set(git("diff", "--name-only", "FETCH_HEAD~1", "FETCH_HEAD").split())
+    if theirs != set(changed):
+        return False
+    return not git("diff", "--name-only", "HEAD", "FETCH_HEAD", "--", *changed).strip()
+
+
+def open_pull_request(branch: str, title: str, text: str, message: str) -> None:
+    """Commits the working tree's changes on branch, from develop, pushes it,
+    and opens its pull request into develop, or rewrites the open one."""
     changed = [line[3:] for line in git("status", "--porcelain").splitlines()]
-    git("switch", "-C", BRANCH)
+    git("switch", "-C", branch)
     git("add", "--", *changed)
-    git("commit", "-m", "chore(upstream): update to upstream releases")
-    git("push", "--force", "origin", BRANCH)
-    text = "\n".join(body)
+    git("commit", "-m", message)
+    if not same_as_pushed(branch, changed):
+        git("push", "--force", "origin", branch)
     listed = subprocess.run(
-        ["gh", "pr", "list", "--head", BRANCH, "--state", "open", "--json", "number"],
+        ["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number"],
         cwd=REPO,
         check=True,
         capture_output=True,
@@ -1116,7 +1459,7 @@ def pull_request(rows: list[dict], followed: list[str]) -> None:
                 "--base",
                 "develop",
                 "--head",
-                BRANCH,
+                branch,
                 "--label",
                 LABEL,
                 "--title",
@@ -1129,18 +1472,40 @@ def pull_request(rows: list[dict], followed: list[str]) -> None:
         )
 
 
+def security_mode(chosen: list[dict], args: argparse.Namespace) -> int:
+    findings, moves, errors = security(chosen)
+    for line in security_summary(findings, moves):
+        print(line)
+    if args.sarif:
+        pathlib.Path(args.sarif).write_text(json.dumps(sarif(findings), indent=1))
+    if moves and (args.apply or args.pull_request):
+        followed = write_pins(moves)
+        for line in followed:
+            print(line)
+        if args.pull_request:
+            security_pull_request(findings, moves, followed)
+    elif not moves:
+        print("no newer release fixes a finding")
+    for err in errors:
+        print(f"not read: {err}", file=sys.stderr)
+    return 1 if errors else 0
+
+
 def main() -> int:
     global REPO
     if len(sys.argv) > 1 and sys.argv[1] == "verify":
         print(verify(*sys.argv[2:6]))
         return 0
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=["check", "report", "apply", "pull-request"])
+    ap.add_argument("mode", choices=["check", "report", "apply", "pull-request", "security"])
     ap.add_argument("--apps", default="", help="comma-separated profile families")
     ap.add_argument("--min-age", default="7d", help="how old a release must be to be due (updatecli age)")
     ap.add_argument("--any-age", action="store_true", help="a release is due as soon as it is out")
     ap.add_argument("--issue", action="store_true", help="report: write the dashboard issue instead of printing")
     ap.add_argument("--root", default=str(REPO), help="the catalog's checkout")
+    ap.add_argument("--sarif", default="", help="security: write the findings as SARIF to this file")
+    ap.add_argument("--apply", action="store_true", help="security: write the fixing releases into the working tree")
+    ap.add_argument("--pull-request", action="store_true", help="security: and open their pull request")
     args = ap.parse_args()
     REPO = pathlib.Path(args.root).resolve()
     apps = {a.strip() for a in args.apps.split(",") if a.strip()} or None
@@ -1172,8 +1537,10 @@ def main() -> int:
         else:
             print(text)
         return 0
-    if args.mode == "pull-request" and git("status", "--porcelain").strip():
-        sys.exit("pull-request starts from a clean working tree")
+    if (args.mode == "pull-request" or args.pull_request) and git("status", "--porcelain").strip():
+        sys.exit("a pull request starts from a clean working tree")
+    if args.mode == "security":
+        return security_mode(chosen, args)
     rows, followed = apply(chosen, min_age)
     if not rows:
         print("nothing is due")
