@@ -21,7 +21,12 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.17-dev"
+  version: "0.5.18-dev"
+  # Nextcloud upgrades one major at a time and refuses to start on data more
+  # than one major behind its own: an install on 33 runs 34 first. 0.5.17-dev
+  # is the first build on 34, kept as a step (steps/nextcloud-base-ce/).
+  upgrade:
+    from: ">=0.5.17-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum. Nextcloud
   # follows one major, since it upgrades one major at a time; each app staged
