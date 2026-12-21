@@ -526,6 +526,21 @@ spec:
                                     person is sent to the service, and the component that keeps people's
                                     connections is handed a credential it presents for them afterwards.
                                   properties:
+                                    client:
+                                      description: |-
+                                        Client names the client people sign in as at a server that registers
+                                        none (it publishes no registration_endpoint, RFC 7591): the supplied
+                                        credential of this profile (spec.secrets.supplied) that holds a client
+                                        registered at the service by hand, which the tenant's administrator
+                                        sets. Of its fields, the one whose valuePath is id is the client's id
+                                        and the one whose valuePath is secret its secret. The component that
+                                        keeps people's connections is handed both once the bridge's own
+                                        requests are answered, and signs people in as that client; until they
+                                        are set nobody signs in there. Absent, the server is asked to
+                                        register a client.
+                                      maxLength: 32
+                                      pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                                      type: string
                                     issuer:
                                       description: |-
                                         Issuer is the authorization server: its metadata is read at
@@ -2623,6 +2638,13 @@ spec:
                           description: Storage specifies object storage (S3) and/or
                             filesystem (WebDAV) requirements.
                           properties:
+                            branding:
+                              description: |-
+                                Branding asks to read the cluster's brand images: the default desktop
+                                background the cluster's Branding names. The component is given a key
+                                that reads those images and can neither write nor list them, nor read
+                                anything else in the store.
+                              type: object
                             files:
                               description: Files requests WebDAV access to the tenant's
                                 file-storage service.
@@ -3584,6 +3606,20 @@ spec:
                     description: ValueMapping places what the platform granted into
                       the chart's values.
                     properties:
+                      branding:
+                        description: |-
+                          Branding tells the chart where its key to the brand's images is, for a
+                          component that declares requires.services.storage.branding.
+                        properties:
+                          availableKey:
+                            description: AvailableKey receives true once the Secret
+                              is there, false before.
+                            type: string
+                          secretNameKey:
+                            description: SecretNameKey receives the Secret's name,
+                              empty until it is there.
+                            type: string
+                        type: object
                       cache:
                         description: Cache maps caching backend values to Helm keys.
                         properties:
@@ -5501,6 +5537,13 @@ spec:
                         description: Storage specifies object storage (S3) and/or
                           filesystem (WebDAV) requirements.
                         properties:
+                          branding:
+                            description: |-
+                              Branding asks to read the cluster's brand images: the default desktop
+                              background the cluster's Branding names. The component is given a key
+                              that reads those images and can neither write nor list them, nor read
+                              anything else in the store.
+                            type: object
                           files:
                             description: Files requests WebDAV access to the tenant's
                               file-storage service.
@@ -5879,7 +5922,9 @@ spec:
                                   ValuePath is the Helm value key that receives the value, as for a
                                   generated secret. For an action, which has no chart, it is the name
                                   the value has in the credential's file, /run/credentials/{name}.env
-                                  in a run's pod: letters, digits and underscores.
+                                  in a run's pod: letters, digits and underscores. For the client a
+                                  bridge's sign-in names (signIn.oauth.client) it is id for the
+                                  client's id and secret for its secret.
                                 minLength: 1
                                 type: string
                             required:
@@ -5934,6 +5979,25 @@ spec:
                 - experimental
                 - workspace-built
                 type: string
+              upgrade:
+                description: |-
+                  Upgrade is which builds of this profile an install may come to this
+                  one from. Absent means any: every build upgrades from every other.
+                properties:
+                  from:
+                    description: |-
+                      From is the oldest version of this profile an install must have run
+                      before this build may run, as ">=<version>": ">=0.5.17-dev". For an app
+                      that upgrades its data one step at a time, such as one that refuses to
+                      start on data more than one major release behind its own. An install
+                      on an older build is moved through the newest build that it may move
+                      to first, and on from there.
+                    maxLength: 64
+                    pattern: ^>=[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$
+                    type: string
+                required:
+                - from
+                type: object
               upstream:
                 description: |-
                   Upstream says where the app comes from upstream: each source the

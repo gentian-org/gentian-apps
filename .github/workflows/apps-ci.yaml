@@ -706,6 +706,10 @@ jobs:
         # silently disappears from every cluster's catalog, and finding
         # that on main is finding it late.
         run: python3 scripts/build-catalogue-source.py --check
+      # A build an install passes through stays published, byte for byte,
+      # and is listed under its entry's steps (#557).
+      - name: Test the catalog builder
+        run: python3 scripts/test-build-catalogue-source.py
 
       # A profile's version moves with its bundle, and a release carries no
       # development number (gentian-os docs/guides/deployment.md §5.5). Compared

@@ -23,6 +23,16 @@ every cluster installs without it being offered. The listing -- name, summary,
 description, author, license, logo -- is the App Store's, kept in its own
 database, and nothing here publishes it.
 
+A build an install has to pass through stays published after a newer one is.
+A build that states ``spec.upgrade.from`` upgrades only from installs that have
+run that version or a later one (Nextcloud refuses data more than one major
+release behind its own). The builds in between are committed, as the bundle
+bytes that were published, under ``steps/<name>/<version>.yaml``; each is
+published at ``profiles/<name>/<sha256 hex>.yaml`` and listed under its entry's
+``steps``, and the entry repeats ``upgradeFrom``. A cluster moves an install
+that is further behind through the newest step that upgrades from it
+(gentian-os docs/concepts/versioning.md §4.4).
+
 One profile, one file, one fingerprint. ``profiles/<name>.yaml`` is the
 profile's whole bundle: the ComponentProfile first and, after it, every other
 object the app needs on a cluster -- its Composition, its OIDC pack, the
@@ -334,6 +344,76 @@ def assemble(directory: Path, profile_name: str, profile: dict) -> tuple:
     return body, [(kind, name, doc) for kind, name, doc, _ in found], problems
 
 
+# Where the builds an install passes through are kept: steps/<name>/<version>.yaml.
+STEPS = "steps"
+
+
+def version_key(version: str) -> tuple:
+    """A profile version in semantic-version order: 0.5.17-dev before 0.5.17.
+
+    Raises ValueError for what is not <major>.<minor>.<patch>[-<pre-release>].
+    """
+    core, _, pre = version.strip().lstrip("v").split("+", 1)[0].partition("-")
+    nums = tuple(int(n) for n in core.split("."))
+    if len(nums) != 3:
+        raise ValueError(f"{version!r} is not <major>.<minor>.<patch>")
+    if not pre:
+        return (nums, 1, ())
+    ids = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in pre.split("."))
+    return (nums, 0, ids)
+
+
+def publish_steps(out: Path, name: str, current: str) -> tuple[list[dict], list[str]]:
+    """Publish the step builds kept for a profile and say what the index lists.
+
+    Each is published byte for byte, so it keeps the digest it was installed
+    at, and is held to being an older build of the same profile.
+    """
+    steps: list[dict] = []
+    problems: list[str] = []
+    directory = REPO / STEPS / name
+    if not directory.is_dir():
+        return steps, problems
+    for path in sorted(directory.glob("*.yaml")):
+        rel = path.relative_to(REPO)
+        body = path.read_bytes()
+        try:
+            profile = next(iter(yaml.safe_load_all(body)), None) or {}
+        except yaml.YAMLError as exc:
+            problems.append(f"{rel} does not parse: {exc}")
+            continue
+        spec = profile.get("spec") or {}
+        version = str(spec.get("version") or "")
+        if profile.get("kind") != "ComponentProfile" or (profile.get("metadata") or {}).get("name") != name:
+            problems.append(f"{rel} is not a build of {name}: its first document has to be the ComponentProfile {name}")
+            continue
+        if path.stem != version:
+            problems.append(f"{rel} holds version {version!r}: name the file after it")
+            continue
+        try:
+            older = version_key(version) < version_key(current)
+        except ValueError as exc:
+            problems.append(f"{rel}: {exc}")
+            continue
+        if not older:
+            problems.append(f"{rel} is version {version}, which is not older than the current build, {current}")
+            continue
+        digest = hashlib.sha256(body).hexdigest()
+        published = out / "profiles" / name / f"{digest}.yaml"
+        published.parent.mkdir(parents=True, exist_ok=True)
+        published.write_bytes(body)
+        step = {"version": version, "digest": "sha256:" + digest}
+        upgrade = spec.get("upgrade") if isinstance(spec.get("upgrade"), dict) else {}
+        if upgrade.get("from"):
+            step["upgradeFrom"] = str(upgrade["from"])
+        requires = spec.get("requires") if isinstance(spec.get("requires"), dict) else {}
+        if requires.get("platform"):
+            step["platform"] = str(requires["platform"])
+        steps.append(step)
+    steps.sort(key=lambda st: version_key(st["version"]))
+    return steps, problems
+
+
 def build(out: Path) -> tuple[list[dict], list[str]]:
     profiles_dir = out / "profiles"
     packages_dir = out / "packages"
@@ -458,7 +538,22 @@ def build(out: Path) -> tuple[list[dict], list[str]]:
         archs = architectures.get(name)
         if archs:
             entry["architectures"] = list(archs)
+        # The oldest version an install must have run before this build may
+        # run, and the builds in between that stay published.
+        upgrade = spec.get("upgrade") if isinstance(spec.get("upgrade"), dict) else {}
+        if upgrade.get("from"):
+            entry["upgradeFrom"] = str(upgrade["from"])
+        steps, problems = publish_steps(out, name, entry["version"])
+        complaints += [f"{name}: {problem}" for problem in problems]
+        if steps:
+            entry["steps"] = steps
         entries.append(entry)
+
+    # Steps kept for a profile this catalog no longer publishes go nowhere.
+    if (REPO / STEPS).is_dir():
+        for directory in sorted((REPO / STEPS).iterdir()):
+            if directory.is_dir() and directory.name not in seen:
+                complaints.append(f"{directory.relative_to(REPO)}: steps of {directory.name}, which this catalog does not publish")
 
     entries.sort(key=lambda e: e["name"])
     return entries, complaints
@@ -542,6 +637,7 @@ entry at the digest the App Store states and refuses anything else.</p>
 <ul>
  <li><a href="index.yaml">index.yaml</a> — what is here, at which version and digest</li>
  <li><code>profiles/&lt;name&gt;.yaml</code> — the profile's bundle: the ComponentProfile and what travels with it</li>
+ <li><code>profiles/&lt;name&gt;/&lt;sha256&gt;.yaml</code> — an earlier build kept as a step an install passes through</li>
 </ul>
 <p>{len(entries)} entries.</p>
 <table><thead><tr><th>Name</th><th>Version</th><th>Edition</th></tr></thead>
