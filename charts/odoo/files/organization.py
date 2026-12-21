@@ -19,7 +19,7 @@ def say(message):
 
 def apply(env, org):
     icp = env["ir.config_parameter"].sudo()
-    if icp.get_param(DONE):
+    if icp.get_bool(DONE):
         return
     if not org.get("complete"):
         say("the tenant's settings are incomplete; the company is left as it is")
@@ -74,7 +74,7 @@ def apply(env, org):
         if value:
             env["ir.default"].set("res.partner", field, value)
 
-    icp.set_param(DONE, "1")
+    icp.set_bool(DONE, True)
     say("company set up as %s (%s, %s%s)" % (values["name"], org["country"], org["currency"], ", " + lang if lang else ""))
 
 

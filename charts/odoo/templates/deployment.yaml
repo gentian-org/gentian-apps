@@ -276,8 +276,8 @@ spec:
                 --config=/etc/odoo/odoo.conf \
                 --no-http --shell-interface=python <<'GENTIAN_BASEURL_EOF'
               icp = env["ir.config_parameter"].sudo()
-              icp.set_param("web.base.url", """{{ .Values.gentian.baseUrl }}""")
-              icp.set_param("web.base.url.freeze", "True")
+              icp.set_str("web.base.url", """{{ .Values.gentian.baseUrl }}""")
+              icp.set_bool("web.base.url.freeze", True)
               env.cr.commit()
               GENTIAN_BASEURL_EOF
               {{- end }}

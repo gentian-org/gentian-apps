@@ -36,7 +36,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.15"
+  version: "0.6.0-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -143,7 +143,9 @@ spec:
         git:
           enabled: true
           repo: "https://github.com/gentian-org/odoo-modules.git"
-          branch: "develop"
+          # The modules ported to Odoo 20 (gentian-apps#554); develop holds
+          # the 19.0 ones the running Odoos sync.
+          branch: "feat/554-odoo-20"
           syncInterval: 60
 
   requires:
@@ -213,7 +215,7 @@ spec:
       fields:
         name: name
         email: email
-        # Odoo 19 keeps one number on a contact; it has no mobile.
+        # Odoo keeps one number on a contact; it has no mobile.
         phone: phone
         organization: company_name
         title: function
@@ -472,7 +474,7 @@ spec:
     fork:
       allowed: true
       repo: https://github.com/gentian-org/ocb
-      # OCA/OCB, not odoo/odoo: ocb's Dockerfile clones OCA/OCB branch 19.0 and
+      # OCA/OCB, not odoo/odoo: ocb's Dockerfile clones OCA/OCB branch 20.0 and
       # strips Enterprise references from it. OCB is itself a community fork of
       # odoo/odoo, so naming the grand-upstream here pointed CVE watch and the
       # upstream-first check at a tree this fork does not track.
