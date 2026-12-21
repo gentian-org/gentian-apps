@@ -21,7 +21,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.17-dev"
+  version: "0.5.17"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum. Nextcloud
   # follows one major, since it upgrades one major at a time; each app staged
@@ -209,7 +209,7 @@ spec:
       image:
         registry: ghcr.io
         repository: gentian-org/nextcloud
-        tag: develop-b3a837b
+        tag: 34.0.7-gentian1
       internalDatabase:
         enabled: false
       externalDatabase:
