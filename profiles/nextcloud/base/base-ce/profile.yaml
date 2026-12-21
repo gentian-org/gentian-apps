@@ -21,7 +21,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.18-dev"
+  version: "0.5.19-dev"
   # Nextcloud upgrades one major at a time and refuses to start on data more
   # than one major behind its own: an install on 33 runs 34 first. 0.5.17-dev
   # is the first build on 34; the release of it, 0.5.17, is kept as a step
@@ -215,7 +215,7 @@ spec:
       image:
         registry: ghcr.io
         repository: gentian-org/nextcloud
-        tag: develop-b3a837b
+        tag: develop-ce9a2f9
       internalDatabase:
         enabled: false
       externalDatabase:
