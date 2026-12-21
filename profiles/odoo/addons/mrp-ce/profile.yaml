@@ -11,6 +11,7 @@ metadata:
     gentianos.io/platform-app: "false"
     gentianos.io/deployment-role: addon
     gentianos.io/portal-auth-mode: oidc
+    gentianos.io/upstream-none: "modules of Odoo itself (mrp), in the image odoo-base-ce runs and follows"
 spec:
   # What this add-on's roles are called inside Odoo, as group XML ids. The
   # platform writes the groups of the roles a person holds into Odoo's
@@ -26,7 +27,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.2"
+  version: "0.5.3-dev"
   requires:
     # The oldest platform version line this build runs on (docs/profile-bundles.md).
     platform: ">=0.5"

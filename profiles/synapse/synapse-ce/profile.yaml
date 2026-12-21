@@ -46,11 +46,12 @@ metadata:
   annotations:
     # Not offered: it comes with Element.
     gentianos.io/store-listed: "false"
+    gentianos.io/upstream-none: "an upstream Helm chart (matrix-synapse from https://ananace.gitlab.io/charts); scripts/upstream.py follows no Helm chart yet"
 spec:
   classes:
     - app
   trustTier: experimental
-  version: "0.1.5"
+  version: "0.1.6-dev"
   launch: none
   package:
     # Requests per tenant size, merged over extraValues: small is what

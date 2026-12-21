@@ -43,6 +43,11 @@ line as a branch and tags nothing (Odoo: OCA/OCB's 19.0, 20.0):
 report shows a newer line of that repository as breaking. Nothing moves to it
 here: a new line is a migration a person does.
 
+Every profile names its sources, or says why it has none, so that nothing
+falls behind unseen: check refuses a profile with neither.
+
+  gentianos.io/upstream-none: modules of Odoo itself, which odoo-base-ce runs
+
   --apps a,b       only the profiles of these families (wordcraft, nextcloud).
   --root DIR       the catalog's checkout; this script's own by default.
 
@@ -84,6 +89,7 @@ TAG = re.compile(r"^(?P<prefix>v?)(?P<core>\d+\.\d+\.\d+)(?P<suffix>(?:[-+.][0-9
 IMAGE_REF = re.compile(r"^(?P<repo>[^@\s]+/[^@:\s]+):(?P<tag>[^@:/\s]+)(?:@(?P<digest>sha256:[0-9a-f]{64}))?$")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 LINE_ANNOTATION = "gentianos.io/upstream-line"
+NONE_ANNOTATION = "gentianos.io/upstream-none"
 LINE = re.compile(r"^(?P<repo>[^/\s@]+/[^/\s@]+)@(?P<line>\d+(?:\.\d+)*)$")
 HEX = {"sha256-of-asset": 64, "upstream-checksum-file": 64, "commit": 40}
 KINDS = {"github-releases", "github-tags", "oci", "helm"}
@@ -194,6 +200,26 @@ def release_lines(apps: set[str] | None = None) -> list[dict]:
             }
         )
     return out
+
+
+def unfollowed(apps: set[str] | None = None) -> tuple[list[dict], list[str]]:
+    """The profiles that say why they have no spec.upstream, with the reason;
+    and what is wrong: a profile with neither, a reason too short to judge,
+    or a reason beside sources."""
+    out, wrong = [], []
+    for path, doc, family in profiles(apps):
+        at = path.relative_to(REPO)
+        has = bool((doc.get("spec") or {}).get("upstream"))
+        reason = str(((doc.get("metadata") or {}).get("annotations") or {}).get(NONE_ANNOTATION) or "").strip()
+        if has and reason:
+            wrong.append(f"{at}: spec.upstream and {NONE_ANNOTATION} both; keep one")
+        elif not has and not reason:
+            wrong.append(f"{at}: no spec.upstream; name the sources (§4.8), or say why there are none in {NONE_ANNOTATION}")
+        elif not has and len(reason) < 10:
+            wrong.append(f"{at}: {NONE_ANNOTATION} says why, in 10 characters or more")
+        elif not has:
+            out.append({"profile": doc["metadata"]["name"], "family": family, "reason": reason})
+    return out, wrong
 
 
 def line_problems(line: dict) -> list[str]:
@@ -920,7 +946,9 @@ def end_of_life(entry: dict, version: str, cache: dict[str, list]) -> str:
     return f"{line['name']} ends {line['eolFrom']}" if line.get("eolFrom") else ""
 
 
-def dashboard(rows: list[dict], min_age: str, on_lines: list[dict] | None = None) -> str:
+def dashboard(
+    rows: list[dict], min_age: str, on_lines: list[dict] | None = None, without: list[dict] | None = None
+) -> str:
     ends: dict[str, list] = {}
     lines = [
         "What the catalog pins, against what upstream has released. Written by "
@@ -978,6 +1006,9 @@ def dashboard(rows: list[dict], min_age: str, on_lines: list[dict] | None = None
             f"| {line['family']} | line, [{line['repository']}]({base}) | {line['line']} | {newest} | — "
             f"| {status} | — |"
         )
+    if without:
+        lines += ["", "Profiles that follow no upstream source here, and why:", "", "| Profile | Why |", "|---|---|"]
+        lines += [f"| {w['profile']} | {w['reason']} |" for w in sorted(without, key=lambda w: w["profile"])]
     return "\n".join(lines) + "\n"
 
 
@@ -1116,9 +1147,10 @@ def main() -> int:
     chosen = entries(apps)
     on = release_lines(apps)
 
-    errors = [p for e in chosen for p in problems(e)] + [p for line in on for p in line_problems(line)]
-    if apps and not chosen and not on:
-        errors.append(f"no profile of {sorted(apps)} declares spec.upstream or {LINE_ANNOTATION}")
+    without, wrong = unfollowed(apps)
+    errors = [p for e in chosen for p in problems(e)] + [p for line in on for p in line_problems(line)] + wrong
+    if apps and not chosen and not on and not without:
+        errors.append(f"no profile of {sorted(apps)}")
     if errors:
         print("spec.upstream errors:\n", file=sys.stderr)
         for err in errors:
@@ -1129,10 +1161,12 @@ def main() -> int:
         print(f"spec.upstream: {len(chosen)} source(s) in {count} profile(s), each one this script can follow")
         if on:
             print(f"{LINE_ANNOTATION}: {len(on)} profile(s) on a release line")
+        if without:
+            print(f"{NONE_ANNOTATION}: {len(without)} profile(s) follow no source, each saying why")
         return 0
     min_age = None if args.any_age else args.min_age
     if args.mode == "report":
-        text = dashboard(survey(chosen, min_age), args.min_age, [newer_lines(line) for line in on])
+        text = dashboard(survey(chosen, min_age), args.min_age, [newer_lines(line) for line in on], without)
         if args.issue:
             write_issue(text)
         else:

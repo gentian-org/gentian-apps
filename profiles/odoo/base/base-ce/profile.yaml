@@ -23,6 +23,7 @@ metadata:
     # is built from (gentian-org/ocb). Upstream starts a line as a branch and
     # tags nothing; scripts/upstream.py reports a newer one (docs §4.8).
     gentianos.io/upstream-line: OCA/OCB@19.0
+    gentianos.io/upstream-none: "its image is built in gentian-org/ocb from OCB's branch, which publishes no versions; the line is watched (gentianos.io/upstream-line), patches within it are not"
 spec:
   # What the roles of Odoo itself are called inside it, as group XML ids. A
   # person with any role on Odoo is an internal user; its administrator holds

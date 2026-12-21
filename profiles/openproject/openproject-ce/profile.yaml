@@ -28,11 +28,13 @@ metadata:
     gentianos.io/profile-name: openproject-ce
     gentianos.io/profile-family: openproject
     gentianos.io/profile-edition: ce
+  annotations:
+    gentianos.io/upstream-none: "an upstream Helm chart (openproject from https://charts.openproject.org); scripts/upstream.py follows no Helm chart yet"
 spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.10"
+  version: "0.5.11-dev"
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
