@@ -1,0 +1,66 @@
+Tether: list a user's presences from an index instead of SCAN
+
+Hub.presences() ran SCAN over the whole database for every model list and
+tool list. A Redis user held to a key prefix is refused SCAN, since it
+takes no key and lists every key name of the database, so both requests
+answered 500. Each presence is now also kept in a sorted set per user,
+scored with the time its record expires, and read from there.
+
+Reported upstream; gentian-apps#577.
+---
+--- a/backend/open_webui/routers/tether.py
++++ b/backend/open_webui/routers/tether.py
+@@ -93,6 +93,7 @@
+         presence_lock = asyncio.Lock()
+         if hub.redis:
+             await hub.redis.set(key, record, ex=60)
++            await hub.mark(user.id, connection_id)
+         await changed(user.id)
+ 
+         async def watch():
+@@ -113,6 +114,7 @@
+                         if not refreshed:
+                             await ws.close(code=1000)
+                             return
++                        await hub.mark(user.id, connection_id)
+ 
+         async def guarded_watch():
+             try:
+--- a/backend/open_webui/utils/tether.py
++++ b/backend/open_webui/utils/tether.py
+@@ -339,6 +339,17 @@
+     def key(self, user, connection_id):
+         return f'{REDIS_KEY_PREFIX}:tether:presence:{user}:{connection_id}'
+ 
++    def index(self, user):
++        return f'{REDIS_KEY_PREFIX}:tether:presences:{user}'
++
++    async def mark(self, user, connection_id):
++        """List a presence under its user for as long as its record lives, so no reader has to SCAN for it."""
++        index = self.index(user)
++        now = time.time()
++        await self.redis.zadd(index, {connection_id: now + 60})
++        await self.redis.zremrangebyscore(index, 0, now)
++        await self.redis.expire(index, 120)
++
+     async def start(self):
+         async with self.lock:
+             if self.listener and not self.listener.done():
+@@ -444,13 +455,14 @@
+         await self.start()
+         if self.redis:
+             records = []
+-            async for key in self.redis.scan_iter(match=self.key(user_id, '*'), count=100):
+-                raw = await self.redis.get(key)
++            # The user's own index, not a SCAN: that walks every key of the database on each
++            # model list, and a Redis user held to a key prefix is refused it.
++            for connection_id in await self.redis.zrangebyscore(self.index(user_id), time.time(), '+inf'):
++                raw = await self.redis.get(self.key(user_id, connection_id.decode()))
+                 if raw:
+                     records.append(json.loads(raw))
+         else:
+             records = [connection.presence for connection in self.connections.values()]
+-        # SCAN may return a key more than once while connections are changing.
+         return list({record['connection_id']: record for record in records if record['user'] == user_id}.values())
+ 
+     async def open(self, user_id, connection_id, service):

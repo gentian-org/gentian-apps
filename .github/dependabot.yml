@@ -46,6 +46,7 @@ updates:
       - /apps/_template/frontend
       - /images/gentian-sidecar-git-modules
       - /images/gentian-sidecar-sso-saml
+      - /images/open-webui
       - /images/xwiki
     schedule:
       interval: weekly
