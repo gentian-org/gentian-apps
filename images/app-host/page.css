@@ -25,3 +25,5 @@ dialog h1 { font-size: 16px; margin: 0 0 8px; }
 #name { flex: 1; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: Field; color: FieldText; }
 menu { display: flex; justify-content: flex-end; gap: 8px; margin: 12px 0 0; padding: 0; }
 [hidden] { display: none !important; }
+#entries button.chosen { background: #8884; font-weight: 600; }
+#upload { margin-right: auto; }

@@ -312,3 +312,32 @@ func TestServesTheAppsBuild(t *testing.T) {
 		t.Fatalf("healthz: %d", rec.Code)
 	}
 }
+
+func TestAListingShowsTheTypesAPickAccepts(t *testing.T) {
+	w := newWorld(t)
+	names := func(target string) (int, []string) {
+		rec := w.call("GET", target, "", nil)
+		var got struct {
+			Entries []entry `json:"entries"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		var out []string
+		for _, e := range got.Entries {
+			if !e.Folder {
+				out = append(out, e.Name)
+			}
+		}
+		return rec.Code, out
+	}
+	if code, got := names("/files/list?path=/&accept=.png,.JPG"); code != http.StatusOK || len(got) != 1 || got[0] != "photo.png" {
+		t.Fatalf("pictures: %d %v", code, got)
+	}
+	if code, got := names("/files/list?path=/&accept=*"); code != http.StatusOK || len(got) != 2 {
+		t.Fatalf("any file: %d %v, want the picture and the document", code, got)
+	}
+	for _, refused := range []string{"png", ".p/ng", "..", ".png,", "." + strings.Repeat("a", 17)} {
+		if code, _ := names("/files/list?path=/&accept=" + url.QueryEscape(refused)); code != http.StatusBadRequest {
+			t.Errorf("accept %q: status %d, want 400", refused, code)
+		}
+	}
+}

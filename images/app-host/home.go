@@ -289,7 +289,12 @@ func (s *homeSession) address(p string) string {
 	return s.root + strings.Join(parts, "/")
 }
 
-func (c *homeClient) list(ctx context.Context, s *homeSession, p string) ([]entry, error) {
+// list gives the folders of a folder and the files shows takes; shows nil
+// is the app's own documents.
+func (c *homeClient) list(ctx context.Context, s *homeSession, p string, shows func(string) bool) ([]entry, error) {
+	if shows == nil {
+		shows = c.opens
+	}
 	target := s.address(p)
 	if !strings.HasSuffix(target, "/") {
 		target += "/"
@@ -321,7 +326,7 @@ func (c *homeClient) list(ctx context.Context, s *homeSession, p string) ([]entr
 		if e.Name == "" || e.Name == "." || strings.HasPrefix(e.Name, ".") {
 			continue
 		}
-		if !e.Folder && !c.opens(e.Name) {
+		if !e.Folder && !shows(e.Name) {
 			continue
 		}
 		entries = append(entries, e)

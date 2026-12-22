@@ -114,6 +114,7 @@ func (s *server) hostConfig(w http.ResponseWriter, r *http.Request) {
 		"title":      s.cfg.title,
 		"extensions": s.cfg.extensions,
 		"person":     r.Header.Get("x-gentian-name"),
+		"files":      s.hasHome(),
 	})
 }
 
@@ -161,7 +162,12 @@ func (s *server) list(w http.ResponseWriter, r *http.Request, session *homeSessi
 		fail(w, http.StatusBadRequest, "no such folder")
 		return
 	}
-	entries, err := s.homes.list(r.Context(), session, p)
+	shows, ok := accepted(r.URL.Query().Get("accept"))
+	if !ok {
+		fail(w, http.StatusBadRequest, "accept names file types as .png, or * for any")
+		return
+	}
+	entries, err := s.homes.list(r.Context(), session, p, shows)
 	if err != nil {
 		s.homeFailed(w, err)
 		return
@@ -320,4 +326,28 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func fail(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+// accepted reads a listing's accept: nil (the app's own documents) when it is
+// empty, any file for "*", else the comma-separated endings it names, as an
+// app's pick asks for them (".png,.jpg"). An ending is a dot and up to 16
+// letters or digits; anything else is refused.
+func accepted(raw string) (func(string) bool, bool) {
+	if raw == "" {
+		return nil, true
+	}
+	if raw == "*" {
+		return func(string) bool { return true }, true
+	}
+	endings := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		e := strings.ToLower(strings.TrimSpace(part))
+		if len(e) < 2 || len(e) > 17 || e[0] != '.' || strings.IndexFunc(e[1:], func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+		}) >= 0 {
+			return nil, false
+		}
+		endings[e] = true
+	}
+	return func(name string) bool { return endings[strings.ToLower(path.Ext(name))] }, true
 }
