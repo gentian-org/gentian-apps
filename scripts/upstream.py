@@ -880,19 +880,28 @@ def survey(chosen: list[dict], min_age: str | None) -> list[dict]:
         _, newest = run("diff", newest_dir)
         due = {}
         if live and min_age:
-            render(live, due_dir, min_age=min_age)
+            # Asked from the oldest release on, not from the pin: a pin
+            # younger than min_age (a security fast-path pin), with nothing
+            # newer old enough either, would leave a source that starts at
+            # the pin with no release at all, which updatecli reports as a
+            # failure (#579). What is found below the pin is not due.
+            below = {pipeline_name(e): e.get("series") or ">=0.0.0" for e in live}
+            render(live, due_dir, exact=below, min_age=min_age)
             _, due = run("diff", due_dir)
     for entry in chosen:
         name, pin = pipeline_name(entry), pinned(entry)
         n = newest.get(name, {})
         d = due.get(name, {}) if min_age else (n if entry in live else {})
+        found = d.get("version") if d.get("ok") else ""
+        if found and not entry.get("series") and core_key(found) < core_key(pin["core"]):
+            found = ""
         again = n.get("pinned", "")
         rows.append(
             {
                 "entry": entry,
                 "pinned": pin["core"],
                 "newest": n.get("version") if n.get("ok") else "",
-                "due": d.get("version") if d.get("ok") else "",
+                "due": found,
                 "error": "" if n.get("ok") else (n.get("error") or "no answer"),
                 "moved": bool(again) and again != pin["checksum"],
                 "waits": "",
