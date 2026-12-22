@@ -34,9 +34,19 @@ metadata:
     gentianos.io/profile-edition: ce
   annotations:
     # Maven artifacts, which spec.upstream has no source for: followed by
-    # scripts/upstream.py like the entries there. XWiki itself (XWIKI_VERSION,
-    # the base image and the Standard Flavor XIP) is not followed yet.
+    # scripts/upstream.py like the entries there. The Standard Flavor XIP
+    # and the base image (xwiki-image) are one XWiki release: they move
+    # together or not at all.
     gentianos.io/upstream-maven: |
+      - name: xwiki-flavor
+        repository: https://nexus.xwiki.org/nexus/content/groups/public
+        asset: org.xwiki.platform:xwiki-platform-distribution-flavor-xip:xip
+        versionFile: images/xwiki/versions.env
+        key: XWIKI_VERSION
+        checksum: sha256-of-asset
+        checksumKey: FLAVOR_XIP_SHA256
+        series: 17.x
+        maintainer: brandli
       - name: oidc-authenticator
         repository: https://nexus.xwiki.org/nexus/content/repositories/releases
         asset: org.xwiki.contrib.oidc:oidc-authenticator
@@ -49,7 +59,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.5-dev"
+  version: "0.5.6-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum. The chart
   # is installed from our mirror of it (charts/xwiki/UPSTREAM).
@@ -62,6 +72,15 @@ spec:
       key: CHART_VERSION
       checksum: sha256-of-asset
       checksumKey: CHART_SHA256
+      maintainer: brandli
+    - name: xwiki-image
+      source: oci
+      repository: docker.io/library/xwiki
+      versionFile: images/xwiki/versions.env
+      key: XWIKI_IMAGE
+      checksum: digest
+      checksumKey: XWIKI_DIGEST
+      series: 17.x
       maintainer: brandli
   package:
     # Requests per tenant size, merged over extraValues: small is what

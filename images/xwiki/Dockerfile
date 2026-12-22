@@ -12,9 +12,9 @@
 #      extensions in WEB-INF/lib -> OIDC SSO works at boot with no Extension
 #      Manager step and no egress.
 
-# Global build args (declared before the first FROM so XWIKI_VERSION can be used
+# Global build args (declared before the first FROM so XWIKI_IMAGE can be used
 # in the runtime stage's FROM line). Re-declared inside each stage that uses them.
-ARG XWIKI_VERSION
+ARG XWIKI_IMAGE
 ARG XWIKI_DIGEST
 ARG OIDC_VERSION
 
@@ -52,9 +52,10 @@ RUN set -eu; \
 # ---------------------------------------------------------------------------
 # Stage 2 — the runtime image.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/xwiki:${XWIKI_VERSION}-postgres-tomcat@${XWIKI_DIGEST}
+FROM docker.io/library/xwiki:${XWIKI_IMAGE}@${XWIKI_DIGEST}
 
 # Re-declare after FROM so the global values are available in this stage.
+ARG XWIKI_IMAGE
 ARG XWIKI_VERSION
 ARG OIDC_VERSION
 ARG FLAVOR_XIP_SHA256
@@ -66,6 +67,10 @@ ENV WEBINF_LIB="/usr/local/tomcat/webapps/ROOT/WEB-INF/lib"
 # --- 1) Bake the Standard Flavor offline repository (XIP) ---
 # curl and unzip are already present in the stock image.
 RUN set -eux; \
+    case "${XWIKI_IMAGE}" in \
+      "${XWIKI_VERSION}-postgres-tomcat") ;; \
+      *) echo "base image ${XWIKI_IMAGE} is not XWiki ${XWIKI_VERSION}, the flavor's version" >&2; exit 1 ;; \
+    esac; \
     mkdir -p /opt/gentian; \
     curl -fSL \
       "https://nexus.xwiki.org/nexus/content/groups/public/org/xwiki/platform/xwiki-platform-distribution-flavor-xip/${XWIKI_VERSION}/xwiki-platform-distribution-flavor-xip-${XWIKI_VERSION}.xip" \
