@@ -151,5 +151,37 @@ class Pieces(unittest.TestCase):
         self.assertTrue(upstream.old_enough(NEW, None, NOW))
 
 
+class Maven(unittest.TestCase):
+    def doc(self, raw):
+        return {"metadata": {"annotations": {upstream.MAVEN_ANNOTATION: raw}}}
+
+    def test_the_annotation_lists_entries_of_source_maven(self):
+        raw = "- name: oidc\n  asset: org.example:oidc\n  source: helm\n"
+        self.assertEqual(
+            upstream.maven_entries(self.doc(raw)), [{"name": "oidc", "asset": "org.example:oidc", "source": "maven"}]
+        )
+
+    def test_no_annotation_names_none(self):
+        self.assertEqual(upstream.maven_entries({"metadata": {}}), [])
+
+    def test_an_annotation_that_is_no_list_is_refused(self):
+        found = upstream.maven_entries(self.doc("name: oidc"))
+        self.assertTrue(found and found[0].get("malformed"))
+
+    def test_an_artifact_is_found_by_group_artifact_and_extension(self):
+        base = "https://repo.example/releases/"
+        self.assertEqual(
+            upstream.maven_artifact(base, "org.xwiki.platform:flavor-xip:xip"),
+            ("https://repo.example/releases/org/xwiki/platform/flavor-xip", "flavor-xip", "xip"),
+        )
+        self.assertEqual(upstream.maven_artifact(base, "org.example:oidc")[2], "jar")
+
+    def test_patterns(self):
+        self.assertTrue(upstream.matches("2.32.0", ">=2.29.1"))
+        self.assertFalse(upstream.matches("2.28.0", ">=2.29.1"))
+        self.assertTrue(upstream.matches("2.32.0", "2.x"))
+        self.assertTrue(upstream.matches("2.29.1", "2.29.1"))
+
+
 if __name__ == "__main__":
     unittest.main()

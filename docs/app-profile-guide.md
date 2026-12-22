@@ -442,6 +442,29 @@ line on the dashboard as breaking. Nothing moves to it on its own: a new line is
 migration, and the person who does it changes the annotation with it. The annotation is
 the catalog's, not the platform's schema.
 
+**A Maven artifact.** The platform's schema has no Maven source, so a profile names its
+Maven artifacts in the catalog's annotation `gentianos.io/upstream-maven`: a YAML list of
+entries with the fields of `spec.upstream` above, `source` left out. `repository` is the
+Maven repository's `https://` URL and `asset` is `groupId:artifactId`, or
+`groupId:artifactId:extension` for anything other than a JAR. `checksum` is
+`sha256-of-asset`: an update takes the artifact only once its bytes match the SHA-1 the
+repository publishes beside it, and pins their SHA-256. A release's age is its `.pom`'s
+date. These entries are followed, reported and moved like every other entry.
+
+```yaml
+metadata:
+  annotations:
+    gentianos.io/upstream-maven: |
+      - name: oidc-authenticator
+        repository: https://nexus.xwiki.org/nexus/content/repositories/releases
+        asset: org.xwiki.contrib.oidc:oidc-authenticator
+        versionFile: images/xwiki/versions.env
+        key: OIDC_VERSION
+        checksum: sha256-of-asset
+        checksumKey: OIDC_SHA256
+        maintainer: brandli
+```
+
 **To add an entry:**
 
 1. **Pin first.** The version has one place (§4.6, [releasing.md](releasing.md#where-a-version-is-written)),
