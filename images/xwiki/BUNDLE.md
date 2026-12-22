@@ -65,11 +65,7 @@ probing remote extension repositories.
 ```
 
 Bump `IMAGE_TAG` in `versions.env` and `profiles/xwiki/profile.yaml` together.
-When changing `XWIKI_VERSION`, also refresh `XWIKI_DIGEST` (`docker buildx imagetools inspect
-docker.io/library/xwiki:<version>-postgres-tomcat`, the `Digest:` line) and `FLAVOR_XIP_SHA256`:
-
-```bash
-V=17.10.9
-curl -fsSL "https://nexus.xwiki.org/nexus/content/groups/public/org/xwiki/platform/xwiki-platform-distribution-flavor-xip/${V}/xwiki-platform-distribution-flavor-xip-${V}.xip" \
-  | sha256sum
-```
+XWiki itself is followed by `scripts/upstream.py` (the profile's `xwiki-image` and
+`xwiki-flavor`): it moves `XWIKI_IMAGE`, `XWIKI_DIGEST`, `XWIKI_VERSION` and
+`FLAVOR_XIP_SHA256` together, once one release is on both Docker Hub and Nexus. To pin one
+by hand, `python3 scripts/upstream.py verify` gives each checksum the way an update does.
