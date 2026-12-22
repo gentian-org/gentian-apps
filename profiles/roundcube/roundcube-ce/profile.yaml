@@ -110,7 +110,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.2.3"
+  version: "0.2.4-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
@@ -150,7 +150,7 @@ spec:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: roundcube
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.2.0"
+      version: "0.2.1-develop.361cbb6"
 
     valueMapping:
       oidc:

@@ -70,7 +70,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.10"
+  version: "0.5.11-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
@@ -115,7 +115,7 @@ spec:
       name: paperless-ngx
       # The released chart; on develop a -develop.<sha7> build of it
       # (docs/releasing.md).
-      version: "0.1.2"
+      version: "0.1.4-develop.361cbb6"
 
     valueMapping:
       oidc:
