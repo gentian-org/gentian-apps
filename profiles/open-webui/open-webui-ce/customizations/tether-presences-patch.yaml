@@ -1,0 +1,93 @@
+# Customization record — see gentian-os/docs/guides/app-customization.md §5
+#
+# Covers the one patch to Open WebUI's backend that our image carries:
+# images/open-webui/patches/0001-tether-presences-without-scan.patch.
+apiVersion: gentianos.io/v1alpha1
+kind: Customization
+metadata:
+  # Named after the profile it travels with. No namespace: a companion in a
+  # profile bundle states none, and the cluster puts it where its catalog
+  # is applied.
+  name: open-webui-ce.tether-presences-patch
+  labels:
+    gentianos.io/profile-name: open-webui-ce
+spec:
+  summary: "List a person's Tether connections from an index of their own instead of a SCAN of the cache, which the shared cache refuses, so that models and tools are listed"
+
+  target:
+    family: open-webui
+    profile: open-webui-ce
+    appVersion: "0.14.3"
+    chartVersion: "15.2.0"
+
+  rung: L5
+  scope: profile
+
+  rungJustification:
+    L0: >-
+      No setting decides it. ENABLE_TETHER only decides whether a device may
+      connect; the model list and the tool list ask for the person's
+      presences either way, and with a cache configured that is a SCAN.
+      Without REDIS_URL nothing scans, but then the app has no shared cache
+      and runs as one replica with one worker only.
+    L1: >-
+      Open WebUI has no drop-in surface for its backend code: the SCAN is in
+      open_webui/utils/tether.py, inside the image.
+    L2: >-
+      A companion runs beside the app and cannot change which command the
+      app's own code sends to the cache.
+    L3: >-
+      Open WebUI's plugin surfaces (functions, tools, pipelines) have no hook
+      in how presences are looked up.
+    L4: >-
+      The chart and its values decide what runs, not what the backend's code
+      does. Allowing the app's cache user SCAN instead would let it list the
+      key names of every tenant on the shared cache.
+
+  upstreamFirst:
+    attempted: true
+    forwarded: "yes"
+    url: https://github.com/open-webui/open-webui/issues/36950
+    reason: >-
+      Reported upstream with the change as a sketch; upstream takes code
+      changes as issues, not as pull requests.
+
+  artifacts:
+    - repo: gentian-org/gentian-apps
+      path: images/open-webui/patches/0001-tether-presences-without-scan.patch
+      version: "0.14.3-slim-gentian1"
+    - repo: gentian-org/gentian-apps
+      path: images/open-webui
+      version: "0.14.3-slim-gentian1"
+
+  origin:
+    authorship: gentian
+    repoOwnership: gentian
+    reviewedBy: platform-team
+    supportContract: none
+
+  owner: platform-team
+  created: 2026-12-22
+  reviewBy: 2027-03-22
+  exitCriteria: >-
+    Gone when an Open WebUI release lists Tether presences without SCAN
+    (open-webui/open-webui#36950): the profile then names upstream's image
+    again and images/open-webui, its CI job and this record are removed.
+    Until then, on every Open WebUI upgrade the build fails if the patch no
+    longer applies to the new release.
+  upgradeRisk: low
+  testedAgainst: ["0.14.3"]
+
+  security:
+    macWaivers: []
+    newEgress: []
+    handlesPersonalData: false
+
+  licensing:
+    effect: none
+    notes: >-
+      Two files of Open WebUI's backend are patched in upstream's image. No
+      branding, license check or paid feature is touched. Trust tier: the
+      guide reserves L5 for trustTier platform; Open WebUI stays certified,
+      as Roundcube does, until gentian-os#1064 settles which rung obligations
+      hold.
