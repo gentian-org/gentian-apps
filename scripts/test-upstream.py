@@ -14,6 +14,7 @@ import importlib.util
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("upstream", HERE / "upstream.py")
@@ -134,6 +135,50 @@ class IsDue(unittest.TestCase):
 
     def test_a_newer_release_is_due(self):
         self.assertTrue(upstream.is_due(app("calendar", "6.5.0", "6.7.1", "6.x")))
+
+
+class Survey(unittest.TestCase):
+    """What is due is asked from the oldest release on, so that a pin younger
+    than the age filter does not leave the source without any release
+    (#579); what is found below the pin is not due."""
+
+    def survey(self, found_due):
+        young = {"family": "a", "name": "young", "repository": "o/young", "source": "github-releases"}
+        older = {"family": "b", "name": "older", "repository": "o/older", "source": "github-releases"}
+        series = {"family": "c", "name": "series", "repository": "o/series", "source": "github-releases", "series": "4.x"}
+        pins = {"young": "0.26.0", "older": "2.0.0", "series": "4.9.0"}
+        asked = {}
+
+        def render(chosen, out, exact=None, **kw):
+            if kw.get("min_age"):
+                asked.update(exact or {})
+
+        def run(command, config):
+            if config.name == "newest":
+                return 0, {}
+            return 0, {upstream.pipeline_name(e): {"version": v, "ok": True}
+                       for e, v in zip((young, older, series), found_due)}
+
+        with (
+            mock.patch.object(upstream, "render", render),
+            mock.patch.object(upstream, "run", run),
+            mock.patch.object(upstream, "pinned", lambda e: {"core": pins[e["name"]], "checksum": ""}),
+            mock.patch.object(upstream, "lockstep", lambda chosen: []),
+        ):
+            rows = {r["entry"]["name"]: r for r in upstream.survey([young, older, series], "7d")}
+        return asked, rows
+
+    def test_the_due_run_is_not_bounded_by_the_pin(self):
+        asked, _ = self.survey(("0.25.0", "2.1.0", "4.8.0"))
+        self.assertEqual(set(asked.values()), {">=0.0.0", "4.x"})
+
+    def test_a_release_below_the_pin_is_not_due(self):
+        _, rows = self.survey(("0.25.0", "2.1.0", "4.8.0"))
+        self.assertEqual(rows["young"]["due"], "")
+        self.assertFalse(upstream.is_due(rows["young"]))
+        self.assertTrue(upstream.is_due(rows["older"]))
+        # A series keeps what it found below the pin, as it did before.
+        self.assertEqual(rows["series"]["due"], "4.8.0")
 
 
 class Pieces(unittest.TestCase):
