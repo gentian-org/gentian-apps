@@ -79,6 +79,15 @@ e2e/          the suites that run an app's real image against the profile
   version and `diff -ruN`. A few hundred lines is a patch series under
   `patches/` with `chartOwnership: patched`, not a fork. A copy is
   `chartOwnership: vendored`, and a reviewer will ask why.
+- **Install an upstream chart from our mirror.** A profile names an upstream chart
+  in `oci://ghcr.io/gentian-org/charts`, never in its publisher's repository.
+  `charts/<name>/UPSTREAM` pins it (`CHART_REPOSITORY`, `CHART_NAME`,
+  `CHART_VERSION`, `CHART_SHA256`); where the publisher signs its charts, its
+  public key stands beside the pin as `upstream-key.asc`. Apps CI checks the
+  download against both and pushes it unchanged, under upstream's name and
+  version, signed with cosign, from `main` and `develop` alike
+  (`scripts/mirror-charts.py`). The pin is followed as any other source, with
+  `source: helm` (§4.8).
 - **Write a first-party chart when upstream has none.** Paperless-ngx, Docmost
   and Mathesar ship docker-compose files only; each has a small chart under
   `charts/` that wraps the official image unmodified, runs it as its own
@@ -377,9 +386,9 @@ pins the version, and how a release is verified.
 | Field | | What to write |
 |---|---|---|
 | `name` | required | What the source is called, unique in the profile: `wordcraft-web`, `nextcloud-calendar`, `valkey`. |
-| `source` | required | `github-releases`: the releases of a GitHub repository. `github-tags`: its tags, where the build clones a tag. `oci`: the tags of an image. |
-| `repository` | required | `owner/name` on GitHub; for `oci` the image with its registry, `docker.io/valkey/valkey`. |
-| `asset` | with an asset checksum | The file of the release the build downloads, with `{version}` where the version stands: `carddav-v{version}.tar.gz`. |
+| `source` | required | `github-releases`: the releases of a GitHub repository. `github-tags`: its tags, where the build clones a tag. `oci`: the tags of an image. `helm`: the versions of a chart in a Helm repository. |
+| `repository` | required | `owner/name` on GitHub; for `oci` the image with its registry, `docker.io/valkey/valkey`; for `helm` the repository's `https://` URL, where its `index.yaml` is. |
+| `asset` | with an asset checksum | The file of the release the build downloads, with `{version}` where the version stands: `carddav-v{version}.tar.gz`. For `helm`, the chart's name. |
 | `versionFile` | required | The file the version is pinned in, from the repository's root: `images/<dir>/versions.env`, or a chart's `values.yaml`. |
 | `key` | required | Where in that file: the variable of an env file (`CARDDAV_VERSION`), or a dotted path in YAML (`redis.image.tag`). |
 | `checksum` | required | How a release is verified: see the table below. |
@@ -398,6 +407,7 @@ Which `checksum` goes with which source and pin:
 | A clone of a tag | `github-tags` | `commit` | `key`: the bare version. `checksumKey`: the commit the tag names. |
 | An image, pinned as one reference | `oci` | `digest` | `key`: `repository:tag@sha256:…`. No `checksumKey`. |
 | An image, pinned as tag and digest | `oci` | `digest` | `key`: the tag, `8.1.11-alpine`. `checksumKey`: the digest, `sha256:…`. |
+| An upstream chart, mirrored | `helm` | `sha256-of-asset` | `versionFile`: `charts/<name>/UPSTREAM`. `key`: `CHART_VERSION`. `checksumKey`: `CHART_SHA256`, the `.tgz`'s SHA-256, which must agree with the index's digest where it lists one. |
 | An image in a chart that takes no digest | `oci` | `digest` | `key`: the tag with its digest, `0.14.3-slim@sha256:…`. No `checksumKey`. |
 
 A GitHub version is pinned bare, without the tag's `v`; an image is pinned by its tag as it
@@ -533,6 +543,8 @@ One entry of each kind:
 - A pin in a YAML file is changed on its own line, `<last part of key>: <value>`, so the
   file's comments and quotes stay; that line must be the only one of its kind, which `check`
   holds. A profile whose own pin or copy moved gets the next `spec.version`.
+- A moved `charts/<name>/UPSTREAM` moves every profile that installs that mirrored chart to
+  the new version; CI mirrors it when the update is merged.
 - The profile keeps naming the released chart and the released `IMAGE_TAG` until the update is
   merged; then a pull request points it at the develop builds Apps CI published for the update
   ([releasing.md](releasing.md#upstream-updates)).

@@ -32,13 +32,24 @@ metadata:
     gentianos.io/profile-name: xwiki-ce
     gentianos.io/profile-family: xwiki
     gentianos.io/profile-edition: ce
-  annotations:
-    gentianos.io/upstream-none: "an upstream Helm chart (xwiki from https://xwiki-contrib.github.io/xwiki-helm) and extensions from Maven; scripts/upstream.py follows neither yet"
 spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.3-dev"
+  version: "0.5.4-dev"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum. The chart
+  # is installed from our mirror of it (charts/xwiki/UPSTREAM).
+  upstream:
+    - name: xwiki-chart
+      source: helm
+      repository: https://xwiki-contrib.github.io/xwiki-helm
+      asset: xwiki
+      versionFile: charts/xwiki/UPSTREAM
+      key: CHART_VERSION
+      checksum: sha256-of-asset
+      checksumKey: CHART_SHA256
+      maintainer: brandli
   package:
     # Requests per tenant size, merged over extraValues: small is what
     # extraValues and the chart state; medium doubles the CPU and takes half
@@ -61,7 +72,7 @@ spec:
             memory: 4608Mi
             cpu: '2'
     chart:
-      repository: "https://xwiki-contrib.github.io/xwiki-helm"
+      repository: "oci://ghcr.io/gentian-org/charts"
       name: xwiki
       version: "1.6.8"
 

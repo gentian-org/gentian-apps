@@ -25,16 +25,28 @@ metadata:
     # The element-web chart writes imagePullSecrets into the pod spec as it
     # is, so it is given `name:` entries, not plain names.
     gentianos.io/standard-image-pull-secrets: "true"
-    gentianos.io/upstream-none: "an upstream Helm chart (element-web from https://ananace.gitlab.io/charts); scripts/upstream.py follows no Helm chart yet"
 spec:
   classes:
     - app
   trustTier: experimental
-  version: "0.5.5-dev"
+  version: "0.5.6-dev"
+  # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
+  # proposes each release once it is a week old, with its checksum. The chart
+  # is installed from our mirror of it (charts/element-web/UPSTREAM).
+  upstream:
+    - name: element-web-chart
+      source: helm
+      repository: https://ananace.gitlab.io/charts
+      asset: element-web
+      versionFile: charts/element-web/UPSTREAM
+      key: CHART_VERSION
+      checksum: sha256-of-asset
+      checksumKey: CHART_SHA256
+      maintainer: brandli
   launch: tile
   package:
     chart:
-      repository: "https://ananace.gitlab.io/charts"
+      repository: "oci://ghcr.io/gentian-org/charts"
       name: "element-web"
       version: "1.4.48"
 

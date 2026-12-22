@@ -6,7 +6,8 @@ each version (one place, gentian-apps#448), and how a new release is verified.
 Every entry is three independent answers, and this script has one small piece
 per answer, so a new channel is one new piece and not a new code path per app:
 
-  source      where releases are listed    github-releases, github-tags, oci
+  source      where releases are listed    github-releases, github-tags, oci,
+                                           helm (a chart mirrored here)
   pin         where the catalog writes it  KEY in an env file, a path in a
                                            YAML file; a plain version, a tag,
                                            or an image reference tag@digest
@@ -87,6 +88,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import yaml
@@ -117,6 +119,7 @@ HANDLED = {
     ("github-releases", "commit"),
     ("github-tags", "commit"),
     ("oci", "digest"),
+    ("helm", "sha256-of-asset"),
 }
 
 
@@ -274,8 +277,8 @@ def problems(entry: dict) -> list[str]:
         out.append(f"{at}: source {source!r} is none of {sorted(KINDS)}")
     if checksum not in CHECKSUMS:
         out.append(f"{at}: checksum {checksum!r} is none of {sorted(CHECKSUMS)}")
-    if entry.get("asset") and source != "github-releases":
-        out.append(f"{at}: asset is for source github-releases")
+    if entry.get("asset") and source not in ("github-releases", "helm"):
+        out.append(f"{at}: asset is for source github-releases, and the chart's name for helm")
     if checksum in HEX and not entry.get("checksumKey"):
         out.append(f"{at}: checksum {checksum} needs checksumKey")
     if entry.get("series") and not SERIES.match(str(entry["series"])):
@@ -292,6 +295,8 @@ def problems(entry: dict) -> list[str]:
             out.append(f"{at}: checksum {checksum} is of an asset: name it")
     if source.startswith("github-") and not re.match(r"^[^/\s]+/[^/\s]+$", entry["repository"]):
         out.append(f"{at}: repository is owner/name on GitHub")
+    if source == "helm" and not entry["repository"].startswith("https://"):
+        out.append(f"{at}: repository is the chart repository's https:// URL, the one its index.yaml is at")
     file = REPO / entry["versionFile"]
     if not file.is_file():
         out.append(f"{at}: versionFile {entry['versionFile']} does not exist")
@@ -376,9 +381,52 @@ def listed_checksum(base: str, name: str) -> str:
     raise urllib.error.HTTPError(base, 404, "no SHA256SUMS or SHA256SUMS.txt", None, None)
 
 
+def helm_index(repository: str) -> dict:
+    with fetch(urllib.parse.urljoin(repository.rstrip("/") + "/", "index.yaml")) as answer:
+        return yaml.safe_load(answer) or {}
+
+
+def helm_newest(repository: str, name: str, pattern: str, min_age: str = "") -> str:
+    """The newest stable version of a chart in a Helm repository that is in
+    pattern (a series 18.x, >=1.2.3, or one version) and min_age old: what
+    updatecli's helmchart source would find, had it an age filter."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    fit = []
+    for e in (helm_index(repository).get("entries") or {}).get(name) or []:
+        version = str(e.get("version") or "")
+        if not stable(version) or not old_enough(str(e.get("created") or "1970-01-01T00:00:00Z"), min_age or None, now):
+            continue
+        if SERIES.match(pattern):
+            ok = in_series(version, pattern)
+        elif pattern.startswith(">="):
+            ok = core_key(version) >= core_key(pattern[2:].strip())
+        else:
+            ok = version == pattern
+        if ok:
+            fit.append(version)
+    if not fit:
+        raise SystemExit(f"{repository} has no {name} in {pattern}" + (f" {min_age} old" if min_age else ""))
+    return max(fit, key=core_key)
+
+
 def verify(kind: str, repository: str, version: str, asset: str = "") -> str:
     """The checksum of one release, read from upstream. A project tags a
-    release v1.2.3 or 1.2.3; both are tried."""
+    release v1.2.3 or 1.2.3; both are tried. A chart in a Helm repository
+    (an https:// repository, asset its name) is the .tgz its index lists."""
+    if repository.startswith("https://"):
+        listed = [
+            e for e in (helm_index(repository).get("entries") or {}).get(asset) or [] if str(e.get("version")) == version
+        ]
+        if not listed or not listed[0].get("urls"):
+            raise SystemExit(f"{repository} lists no {asset} {version}")
+        url = urllib.parse.urljoin(repository.rstrip("/") + "/", listed[0]["urls"][0])
+        digest = hashlib.sha256()
+        with fetch(url) as body:
+            for block in iter(lambda: body.read(1 << 20), b""):
+                digest.update(block)
+        if listed[0].get("digest") and listed[0]["digest"] != digest.hexdigest():
+            raise SystemExit(f"{url} has SHA-256 {digest.hexdigest()}, and the index lists {listed[0]['digest']}")
+        return digest.hexdigest()
     tags = [f"v{version}", version]
     if kind == "commit":
         refs = [f"refs/tags/{t}{peel}" for t in tags for peel in ("^{}", "")]
@@ -464,6 +512,17 @@ def version_source(entry: dict, pattern: str, min_age: str | None) -> dict:
         if pin["suffix"]:
             source["transformers"].append({"trimsuffix": pin["suffix"]})
         return source
+    if entry["source"] == "helm":
+        command = [
+            sys.executable,
+            str(pathlib.Path(__file__).resolve()),
+            "newest",
+            entry["repository"],
+            entry["asset"],
+            pattern,
+            min_age or "",
+        ]
+        return {"kind": "shell", "spec": {"command": " ".join(f'"{c}"' for c in command)}, "transformers": []}
     if entry["source"] == "github-tags":
         return {
             "kind": "gittag",
@@ -885,21 +944,45 @@ def follow_copies(entry: dict, was: dict, now: dict) -> bool:
     return True
 
 
+def move_chart(path: pathlib.Path, name: str, old: str, new: str) -> bool:
+    """A profile that installs the mirrored upstream chart name at old names
+    new instead: the chart CI mirrors once the pin has moved."""
+    from _artefacts import chart_uses
+
+    text = path.read_text()
+    spec = (yaml.safe_load(text) or {}).get("spec") or {}
+    if not any(
+        str(c.get("repository") or "").rstrip("/") == OWN_CHARTS and c.get("name") == name and str(c.get("version")) == old
+        for _, c, _ in chart_uses(spec)
+    ):
+        return False
+    line = re.compile(rf"""(?m)^(\s{{3,}}version:\s*["']?){re.escape(old)}(["']?\s*(?:#.*)?)$""")
+    path.write_text(line.sub(rf"\g<1>{new}\g<2>", text))
+    return True
+
+
 def follow(before: dict[str, dict], chosen: list[dict]) -> list[str]:
     """After updatecli moved pins: IMAGE_TAG of every image whose version
     file changed, the patch version of every chart that carries a changed
     image or changed values, and a profile's own copies of a moved image,
     with its spec.version. Returns what it did, for the log."""
     moved: dict[str, list[tuple[str, str]]] = {}
-    profiles: set[pathlib.Path] = set()
+    touched: set[pathlib.Path] = set()
     for entry in chosen:
         was, now = before[pipeline_name(entry)], pinned(entry)
         if (was["raw"], was["checksum"]) != (now["raw"], now["checksum"]):
             moved.setdefault(entry["versionFile"], []).append((was["core"], now["core"]))
             if follow_copies(entry, was, now) or REPO / entry["versionFile"] == entry["path"]:
-                profiles.add(entry["path"])
+                touched.add(entry["path"])
     done, charts = [], set()
-    for path in sorted(profiles):
+    for file, moves in sorted(moved.items()):
+        if pathlib.Path(file).name == "UPSTREAM":
+            name = read_pin(REPO / file, "CHART_NAME") or ""
+            for path, _, _ in profiles():
+                if move_chart(path, name, moves[0][0], moves[-1][1]):
+                    done.append(f"{path.relative_to(REPO)}: chart {name} {moves[0][0]} -> {moves[-1][1]}")
+                    touched.add(path)
+    for path in sorted(touched):
         done.append(f"{path.relative_to(REPO)}: spec.version {bump_profile(path)}")
     jobs = image_jobs()
     for file, moves in sorted(moved.items()):
@@ -1212,7 +1295,7 @@ def security(chosen: list[dict]) -> tuple[list[dict], list[tuple[dict, str]], li
                 now = scan(f"{e['repository']}@{pin['checksum']}")
                 after = scan(image_ref(e, then)) if now and then else None
                 found = [{**f, "fixed": after is not None and f["id"] not in after} for f in now.values()]
-            else:
+            elif e["source"].startswith("github-"):
                 found = [
                     {
                         **a,
@@ -1222,6 +1305,10 @@ def security(chosen: list[dict]) -> tuple[list[dict], list[tuple[dict, str]], li
                     for a in advisories(e["repository"], known)
                     if any(affects(x, r["pinned"]) for x in a["ranges"])
                 ]
+            else:
+                # A Helm chart: its images are entries of their own, and a
+                # chart repository publishes no advisories.
+                found = []
         except (OSError, ValueError, subprocess.SubprocessError) as err:
             errors.append(f"{pipeline_name(e)}: {err}")
             continue
@@ -1692,6 +1779,9 @@ def builds_mode(args: argparse.Namespace) -> int:
 
 def main() -> int:
     global REPO
+    if len(sys.argv) > 1 and sys.argv[1] == "newest":
+        print(helm_newest(*sys.argv[2:6]))
+        return 0
     if len(sys.argv) > 1 and sys.argv[1] == "verify":
         print(verify(*sys.argv[2:6]))
         return 0

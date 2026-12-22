@@ -1,0 +1,8 @@
+# Element Web's Helm chart, by Alexander Olofsson (ananace), Apache-2.0.
+# Mirrored unchanged into oci://ghcr.io/gentian-org/charts by Apps CI
+# (scripts/mirror-charts.py): the download must have CHART_SHA256. Profiles
+# install the mirror. scripts/upstream.py moves the version and the checksum.
+CHART_REPOSITORY=https://ananace.gitlab.io/charts
+CHART_NAME=element-web
+CHART_VERSION=1.4.48
+CHART_SHA256=9d66baf9a85067d7078b7bd530f8edf902d6ca0d3f565a82e9af3946824b7d3e

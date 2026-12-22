@@ -110,7 +110,18 @@ function chartRuntime() {
     }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sso-e2e-op-chart-'));
     fs.writeFileSync(path.join(dir, 'values.yaml'), JSON.stringify(values));
-    const rendered = execFileSync('helm', ['template', 'openproject-ce', pkg.chart.name, '--repo', pkg.chart.repository,
+    // The profile installs our mirror of upstream's chart, which a pull
+    // request has not pushed yet: the same bytes come from the repository the
+    // pin names (charts/<name>/UPSTREAM, scripts/mirror-charts.py).
+    const pin = path.join(REPO, 'charts', pkg.chart.name, 'UPSTREAM');
+    let repository = pkg.chart.repository;
+    if (repository.startsWith('oci://ghcr.io/gentian-org/charts') && fs.existsSync(pin)) {
+        const pinned = Object.fromEntries(fs.readFileSync(pin, 'utf8').split('\n')
+            .filter((line) => /^[A-Z][A-Z0-9_]*=/.test(line)).map((line) => line.split(/=(.*)/s).slice(0, 2)));
+        assert.equal(pinned.CHART_VERSION, String(pkg.chart.version), `the profile installs ${pkg.chart.name} ${pkg.chart.version}, and ${pin} pins ${pinned.CHART_VERSION}`);
+        repository = pinned.CHART_REPOSITORY;
+    }
+    const rendered = execFileSync('helm', ['template', 'openproject-ce', pkg.chart.name, '--repo', repository,
         '--version', pkg.chart.version, '--namespace', 'tenant-acme', '-f', path.join(dir, 'values.yaml')],
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
     fs.rmSync(dir, { recursive: true, force: true });

@@ -1,0 +1,10 @@
+# OpenProject's Helm chart, by OpenProject GmbH, GPL-3.0.
+# Mirrored unchanged into oci://ghcr.io/gentian-org/charts by Apps CI
+# (scripts/mirror-charts.py): the download must have CHART_SHA256, and its
+# provenance file must be signed by the publisher's key, upstream-key.asc.
+# Profiles install the mirror. scripts/upstream.py moves the version and the
+# checksum.
+CHART_REPOSITORY=https://charts.openproject.org
+CHART_NAME=openproject
+CHART_VERSION=12.0.0
+CHART_SHA256=0f3def483984863f2eb784ff239bd2e7f766c890687435b6da2564df0b70d3b8
