@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "searxng.fullname" . }}-config
+  labels:
+    app.kubernetes.io/name: {{ include "searxng.name" . }}
+data:
+  settings.yml: |
+    use_default_settings:
+      engines:
+        keep_only: {{ required "engines names at least one search engine" .Values.engines | toJson }}
+    general:
+      instance_name: Web search
+    search:
+      # What an app reads. No page is served to a browser.
+      formats: [json]
+      autocomplete: ""
+    server:
+      # The limiter tells people from robots at a public address, and wants a
+      # cache for it. Only the tenant's apps reach this one.
+      limiter: false
+      public_instance: false
+      image_proxy: false
+    outgoing:
+      request_timeout: {{ .Values.requestTimeout }}
+    # None: they answer a person at the search page. One of them fetches rules
+    # from another host at start, even when it is off.
+    plugins: {}
+    engines:
+      # Some engines are off in upstream's defaults.
+      {{- range .Values.engines }}
+      - {name: {{ . | quote }}, disabled: false, inactive: false}
+      {{- end }}
