@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 //
 // The page that frames a Crafting App and stands between it and the person's
-// files. The app speaks its host messages (<app>:ready, :open, :save, :dirty)
-// to the page of its own address; this page answers them with the four file
-// calls of this address (/files/list, /files/content). It holds no token.
+// files. The app speaks its host messages (<app>:ready, :open, :save, :dirty,
+// :pick) to the page of its own address; this page answers them with the
+// file calls of this address (/files/list, /files/content). It holds no token.
+// An app that asks with :pick (its File › Open, Insert › Picture, imports)
+// gets the person's files, or a file of this device when the person uploads
+// one; the bar's Open serves an app that does not ask.
 'use strict';
 
 (async function () {
@@ -47,8 +50,11 @@
     return response;
   }
 
-  const listFolder = async (path) =>
-    (await call('GET', '/files/list?path=' + encodeURIComponent(path))).json();
+  // accept: the endings to list ('.png,.jpg', '*' for any); empty lists the
+  // app's own documents.
+  const listFolder = async (path, accept) =>
+    (await call('GET', '/files/list?path=' + encodeURIComponent(path) +
+      (accept ? '&accept=' + encodeURIComponent(accept) : ''))).json();
 
   async function readFile(path) {
     const response = await call('GET', '/files/content?path=' + encodeURIComponent(path));
@@ -96,25 +102,51 @@
   // ── The folder dialog, for opening and for choosing where to save ───────
 
   // Resolves with {path} for a file picked (open) or a place and name chosen
-  // (save), or null when the person cancels.
-  function browse(mode, suggestedName) {
+  // (save); for an app's pick (mode 'pick', with pick.accept and
+  // pick.multiple) with {paths} of the person's files or {local} files of
+  // this device. null when the person cancels.
+  function browse(mode, suggestedName, pick) {
     return new Promise((resolve) => {
       const saving = mode === 'save';
+      const picking = mode === 'pick';
+      const several = picking && pick.multiple;
+      const accept = picking ? (pick.accept.length ? pick.accept.join(',') : '*') : '';
+      const chosen = new Set();
       $('browser-title').textContent = saving ? 'Save to your files' : 'Open from your files';
       $('name-row').hidden = !saving;
-      $('confirm').hidden = !saving;
+      $('confirm').hidden = !saving && !several;
+      $('confirm').textContent = saving ? 'Save here' : 'Open';
+      $('confirm').disabled = several;
+      $('upload').hidden = !picking;
       $('name').value = suggestedName || '';
       let folder = lastFolder;
 
       const finish = (result) => {
         $('cancel').removeEventListener('click', cancel);
         $('confirm').removeEventListener('click', confirm);
+        $('upload').removeEventListener('click', upload);
         browser.removeEventListener('cancel', cancel);
         browser.close();
         resolve(result);
       };
       const cancel = () => finish(null);
+      // The browser's own picker, opened in the click itself: it needs the
+      // person's gesture.
+      const upload = () => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.multiple = several;
+        if (pick.accept.length) input.accept = pick.accept.join(',');
+        input.addEventListener('change', () => finish(input.files.length ? { local: [...input.files] } : null));
+        input.addEventListener('cancel', () => finish(null));
+        input.click();
+      };
       const confirm = () => {
+        if (picking) {
+          lastFolder = folder;
+          finish({ paths: [...chosen] });
+          return;
+        }
         const name = $('name').value.trim();
         if (!name || name.includes('/') || name.includes('\\')) {
           $('browser-note').textContent = 'Give the file a name.';
@@ -128,7 +160,7 @@
         $('browser-note').textContent = 'Loading…';
         let listing;
         try {
-          listing = await listFolder(path);
+          listing = await listFolder(path, accept);
         } catch (error) {
           if (path !== '/') return show('/');
           $('entries').replaceChildren();
@@ -166,23 +198,35 @@
             s.className = 'size';
             s.textContent = size(e.size);
             b.append(s);
+            const target = join(folder, e.name);
+            if (chosen.has(target)) b.classList.add('chosen');
+            b.setAttribute('aria-pressed', String(chosen.has(target)));
             b.addEventListener('click', () => {
               if (saving) {
                 $('name').value = e.name;
+              } else if (several) {
+                if (chosen.has(target)) chosen.delete(target); else chosen.add(target);
+                b.classList.toggle('chosen', chosen.has(target));
+                b.setAttribute('aria-pressed', String(chosen.has(target)));
+                $('confirm').disabled = chosen.size === 0;
+                $('confirm').textContent = chosen.size ? 'Open ' + chosen.size : 'Open';
               } else {
                 lastFolder = folder;
-                finish({ path: join(folder, e.name) });
+                finish(picking ? { paths: [target] } : { path: target });
               }
             });
           }
           li.append(b);
           return li;
         }));
-        $('browser-note').textContent = listing.entries.length ? '' : 'Nothing here that ' + config.title + ' opens.';
+        $('browser-note').textContent = listing.entries.length ? ''
+          : picking ? 'Nothing here of the kind ' + config.title + ' asked for.'
+          : 'Nothing here that ' + config.title + ' opens.';
       }
 
       $('cancel').addEventListener('click', cancel);
       $('confirm').addEventListener('click', confirm);
+      $('upload').addEventListener('click', upload);
       browser.addEventListener('cancel', cancel);
       browser.showModal();
       show(folder);
@@ -205,6 +249,49 @@
       say('');
     } catch (error) {
       say(error.message, true);
+    }
+  }
+
+  // ── The app's picks ─────────────────────────────────────────────────────
+
+  // Answers one <app>:pick: the files the person chose among theirs or on
+  // this device, or cancelled. A document picked from the person's files is
+  // remembered like one the bar opened, so its Save goes back there.
+  async function onPick(message) {
+    if (typeof message.id !== 'string') return;
+    const answer = (fields, transfer) =>
+      frame.contentWindow.postMessage({ type: kind('picked'), id: message.id, ...fields }, location.origin, transfer || []);
+    const pick = {
+      accept: Array.isArray(message.accept) ? message.accept.filter((a) => typeof a === 'string' && /^\.[a-z0-9]{1,16}$/i.test(a)) : [],
+      multiple: message.multiple === true,
+    };
+    const chosen = await browse('pick', '', pick);
+    if (!chosen) {
+      answer({ cancelled: true });
+      return;
+    }
+    try {
+      let files;
+      if (chosen.local) {
+        files = await Promise.all(chosen.local.map(async (f) => ({ name: f.name, bytes: await f.arrayBuffer() })));
+      } else {
+        say(chosen.paths.length === 1 ? 'Opening ' + chosen.paths[0] + '…' : 'Opening ' + chosen.paths.length + ' files…');
+        files = [];
+        for (const p of chosen.paths) {
+          const file = await readFile(p);
+          const name = p.slice(p.lastIndexOf('/') + 1);
+          files.push({ name, bytes: file.bytes });
+          if (message.purpose === 'document' && chosen.paths.length === 1) {
+            known.set(name, { path: p, etag: file.etag });
+            where.textContent = p;
+          }
+        }
+        say('');
+      }
+      answer({ files }, files.map((f) => f.bytes));
+    } catch (error) {
+      say(error.message, true);
+      answer({ cancelled: true });
     }
   }
 
@@ -294,6 +381,13 @@
       case kind('ready'):
         openButton.disabled = false;
         say('');
+        // An app that asks for its files (<app>:pick) is told it may.
+        if (config.files) {
+          frame.contentWindow.postMessage({ type: kind('host'), version: '1', pick: true }, location.origin);
+        }
+        break;
+      case kind('pick'):
+        onPick(message);
         break;
       case kind('failed'):
         say(config.title + ' could not start: ' + String(message.error || ''), true);
