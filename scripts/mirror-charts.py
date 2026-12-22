@@ -41,6 +41,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 
@@ -117,6 +118,30 @@ def check(path: pathlib.Path, pin: dict[str, str], into: pathlib.Path) -> pathli
     return tgz
 
 
+class PushRefused(Exception):
+    pass
+
+
+def push(tgz: pathlib.Path) -> str:
+    """Push a chart and return the manifest digest Helm names.
+
+    The first push into a package the registry does not hold yet can be
+    refused after the manifest is stored, before it is tagged; a later
+    push tags it. So a refused push is tried again, and Helm's own words
+    are shown when it is refused for good.
+    """
+    said = ""
+    for wait in (0, 15, 45):
+        time.sleep(wait)
+        pushed = subprocess.run(["helm", "push", str(tgz), REGISTRY], capture_output=True, text=True, check=False)
+        said = (pushed.stdout + pushed.stderr).strip()
+        digest = re.search(r"sha256:[0-9a-f]{64}", pushed.stdout)
+        if pushed.returncode == 0 and digest:
+            return digest.group()
+        print(f"{tgz.name}: helm push refused ({said or 'no output'})", file=sys.stderr)
+    raise PushRefused(said or "no output")
+
+
 def publish(pin: dict[str, str], tgz: pathlib.Path) -> None:
     name, version = pin["CHART_NAME"], pin["CHART_VERSION"]
     held = oci_chart(REGISTRY, name, version, owned=True)
@@ -124,14 +149,13 @@ def publish(pin: dict[str, str], tgz: pathlib.Path) -> None:
         print(f"{name} {version}: already in {REGISTRY}")
         return
     if held.state != MISSING:
-        raise SystemExit(f"{name} {version}: whether {REGISTRY} holds it could not be asked: {held.detail}")
-    pushed = subprocess.run(["helm", "push", str(tgz), REGISTRY], capture_output=True, text=True, check=True)
-    digest = re.search(r"sha256:[0-9a-f]{64}", pushed.stdout + pushed.stderr)
-    if not digest:
-        raise SystemExit(f"{name} {version}: helm push named no digest: {pushed.stdout}{pushed.stderr}")
-    ref = f"{REGISTRY[len('oci://'):]}/{name}@{digest.group()}"
+        raise PushRefused(f"whether {REGISTRY} holds it could not be asked: {held.detail}")
+    ref = f"{REGISTRY[len('oci://'):]}/{name}@{push(tgz)}"
     # The legacy signature form, as for the images (.github/actions/image).
-    subprocess.run(["cosign", "sign", "--yes", "--new-bundle-format=false", "--use-signing-config=false", ref], check=True)
+    signed = subprocess.run(["cosign", "sign", "--yes", "--new-bundle-format=false", "--use-signing-config=false", ref],
+                            capture_output=True, text=True, check=False)
+    if signed.returncode:
+        raise PushRefused(f"pushed as {ref}, but cosign did not sign it: {(signed.stdout + signed.stderr).strip()}")
     print(f"{name} {version}: pushed and signed, {ref}")
 
 
@@ -140,11 +164,18 @@ def main() -> int:
     ap.add_argument("--publish", action="store_true", help="push and sign what the registry does not hold yet")
     args = ap.parse_args()
     found = pins()
+    refused = []
     with tempfile.TemporaryDirectory() as tmp:
         for path, pin in found:
             tgz = check(path, pin, pathlib.Path(tmp))
             if args.publish:
-                publish(pin, tgz)
+                try:
+                    publish(pin, tgz)
+                except PushRefused as e:
+                    refused.append(f"{pin['CHART_NAME']} {pin['CHART_VERSION']}: {e}")
+    if refused:
+        print("not published:\n  " + "\n  ".join(refused), file=sys.stderr)
+        return 1
     print(f"{len(found)} upstream chart(s) checked" + (", the registry holds each" if args.publish else ""))
     return 0
 
