@@ -47,7 +47,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.9-dev"
+  version: "0.5.10-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
@@ -94,6 +94,11 @@ spec:
         portKey: gentian.cache.port
         userKey: gentian.cache.user
         passwordKey: gentian.cache.password
+      # Where the tenant's web search answers, once the tenant's administrator
+      # granted it. The key names nothing in the chart, as above.
+      integrations:
+        web-search:
+          endpointKey: gentian.webSearch.url
     # This chart does not use the extraVolumes/extraVolumeMounts convention, so
     # the platform is told where to put a volume it has to mount (the staging CA
     # trust bundle). It used to special-case the app name in app-default.
@@ -237,6 +242,87 @@ spec:
           value: "true"
         - name: FORWARD_USER_INFO_HEADER_USER_ID
           value: "x-litellm-end-user-id"
+      # The tenant's web search (spec.integrations below). Empty until an app
+      # that provides it is installed and its use granted; the command below
+      # turns the search on and off by it. The pod restarts when it changes.
+        - name: WEB_SEARCH_URL
+          valueFrom:
+            secretKeyRef:
+              name: open-webui-ce-sensitive-values
+              key: integration-web-search-endpoint
+              optional: true
+
+      # Applies WEB_SEARCH_URL, then starts the app as the image does.
+      #
+      # Open WebUI stores its settings in its database at first start and
+      # prefers them to the environment from then on, so the environment alone
+      # would turn nothing on in an instance that has run before. Only the
+      # platform's own search is touched: one an administrator set up stays, and
+      # so does what they changed about this one while its address is the same.
+      # Whatever goes wrong here, the app starts.
+      #
+      # Answers are made from the results' titles and excerpts. The pages
+      # themselves are not read: this app reaches nothing outside the cluster.
+      command:
+        - python3
+        - -c
+        - |
+          import json, os, re, sqlite3, time
+
+          want = os.environ.get("WEB_SEARCH_URL", "").strip()
+          on = {
+              "web.search.enable": True,
+              "web.search.engine": "searxng",
+              "web.search.searxng_query_url": want,
+              "web.search.bypass_web_loader": True,
+              "web.search.bypass_embedding_and_retrieval": True,
+              "web.search.result_count": 8,
+              # A model may still ask for a page; it hears soon that it cannot.
+              "web.loader.timeout": "5",
+          }
+          off = {"web.search.enable": False, "web.search.engine": "", "web.search.searxng_query_url": ""}
+
+          def apply():
+              path = os.path.join(os.environ.get("DATA_DIR") or "/app/backend/data", "webui.db")
+              if not os.path.exists(path):
+                  return "first start"
+              db = sqlite3.connect(path, timeout=30)
+              if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='config'").fetchone():
+                  return "first start"
+              rows = {k: json.loads(v) if isinstance(v, (str, bytes)) else v
+                      for k, v in db.execute("SELECT key, value FROM config")}
+              engine = rows.get("web.search.engine") or ""
+              have = rows.get("web.search.searxng_query_url") or ""
+              ours = engine == "searxng" and re.match(r"http://[^/]+\.svc\.cluster\.local[:/]", have)
+              if engine and not ours:
+                  return "set up by an administrator, left alone"
+              if have == want or not (want or ours):
+                  return "unchanged"
+              new = on if want else off
+              for key, value in new.items():
+                  db.execute("INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) "
+                             "DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                             (key, json.dumps(value), int(time.time())))
+              db.commit()
+              db.close()
+              return "turned on" if want else "turned off"
+
+          if want:
+              # What the first start stores.
+              os.environ.update({
+                  "ENABLE_WEB_SEARCH": "true",
+                  "WEB_SEARCH_ENGINE": "searxng",
+                  "SEARXNG_QUERY_URL": want,
+                  "BYPASS_WEB_SEARCH_WEB_LOADER": "true",
+                  "BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL": "true",
+                  "WEB_SEARCH_RESULT_COUNT": "8",
+                  "WEB_LOADER_TIMEOUT": "5",
+              })
+          try:
+              print("web search: " + apply(), flush=True)
+          except Exception as e:
+              print(f"web search: settings not applied: {e}", flush=True)
+          os.execvp("bash", ["bash", "start.sh"])
     # Where the model gateway is and the key for it come from the Secret the
     # platform writes for this app, llm-credentials-open-webui-ce
     # (OPENAI_API_BASE_URL, OPENAI_API_KEY), through extraEnvFrom below.
@@ -363,6 +449,12 @@ spec:
   provides:
     - name: webui
       protocol: http-html
+
+  # Optional: the app runs without it, and offers no web search then.
+  integrations:
+    - contract: web-search
+      capabilities:
+        - search
 
   secrets:
     derived:
