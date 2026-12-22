@@ -7,7 +7,9 @@ Every entry is three independent answers, and this script has one small piece
 per answer, so a new channel is one new piece and not a new code path per app:
 
   source      where releases are listed    github-releases, github-tags, oci,
-                                           helm (a chart mirrored here)
+                                           helm (a chart mirrored here),
+                                           maven (an artifact in a Maven
+                                           repository; see below)
   pin         where the catalog writes it  KEY in an env file, a path in a
                                            YAML file; a plain version, a tag,
                                            or an image reference tag@digest
@@ -65,6 +67,23 @@ falls behind unseen: check refuses a profile with neither.
 
   gentianos.io/upstream-none: modules of Odoo itself, which odoo-base-ce runs
 
+The platform's schema has no Maven source, so a profile names its Maven
+artifacts in an annotation instead: a YAML list of entries shaped like
+spec.upstream's, with source maven implied, repository the Maven
+repository's https:// URL and asset groupId:artifactId[:extension] (jar by
+default). They are followed like every other entry, verified by the SHA-1
+the repository publishes beside the artifact, and pinned as SHA-256.
+
+  gentianos.io/upstream-maven: |
+    - name: oidc-authenticator
+      repository: https://nexus.xwiki.org/nexus/content/repositories/releases
+      asset: org.xwiki.contrib.oidc:oidc-authenticator
+      versionFile: images/xwiki/versions.env
+      key: OIDC_VERSION
+      checksum: sha256-of-asset
+      checksumKey: OIDC_SHA256
+      maintainer: brandli
+
   --apps a,b       only the profiles of these families (wordcraft, nextcloud).
   --root DIR       the catalog's checkout; this script's own by default.
 
@@ -78,6 +97,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import email.utils
 import hashlib
 import json
 import os
@@ -90,6 +110,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from xml.etree import ElementTree
 
 import yaml
 
@@ -108,9 +129,10 @@ IMAGE_REF = re.compile(r"^(?P<repo>[^@\s]+/[^@:\s]+):(?P<tag>[^@:/\s]+)(?:@(?P<d
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 LINE_ANNOTATION = "gentianos.io/upstream-line"
 NONE_ANNOTATION = "gentianos.io/upstream-none"
+MAVEN_ANNOTATION = "gentianos.io/upstream-maven"
 LINE = re.compile(r"^(?P<repo>[^/\s@]+/[^/\s@]+)@(?P<line>\d+(?:\.\d+)*)$")
 HEX = {"sha256-of-asset": 64, "upstream-checksum-file": 64, "commit": 40}
-KINDS = {"github-releases", "github-tags", "oci", "helm"}
+KINDS = {"github-releases", "github-tags", "oci", "helm", "maven"}
 CHECKSUMS = {"sha256-of-asset", "upstream-checksum-file", "cosign", "digest", "commit"}
 # The combinations of source and checksum this script can follow.
 HANDLED = {
@@ -120,6 +142,7 @@ HANDLED = {
     ("github-tags", "commit"),
     ("oci", "digest"),
     ("helm", "sha256-of-asset"),
+    ("maven", "sha256-of-asset"),
 }
 
 
@@ -190,11 +213,23 @@ def profiles(apps: set[str] | None = None) -> list[tuple[pathlib.Path, dict, str
     return out
 
 
+def maven_entries(doc: dict) -> list[dict]:
+    """The entries a profile names in gentianos.io/upstream-maven."""
+    raw = ((doc.get("metadata") or {}).get("annotations") or {}).get(MAVEN_ANNOTATION)
+    if raw is None:
+        return []
+    listed = yaml.safe_load(str(raw))
+    if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+        return [{"source": "maven", "name": "", "malformed": True}]
+    return [{**e, "source": "maven"} for e in listed]
+
+
 def entries(apps: set[str] | None = None) -> list[dict]:
-    """Every spec.upstream entry, with the profile it is in and its family."""
+    """Every spec.upstream entry, and every one a profile names in
+    gentianos.io/upstream-maven, with the profile it is in and its family."""
     out = []
     for path, doc, family in profiles(apps):
-        for entry in (doc.get("spec") or {}).get("upstream") or []:
+        for entry in [*((doc.get("spec") or {}).get("upstream") or []), *maven_entries(doc)]:
             out.append({**entry, "profile": doc["metadata"]["name"], "family": family, "path": path})
     return out
 
@@ -228,7 +263,7 @@ def unfollowed(apps: set[str] | None = None) -> tuple[list[dict], list[str]]:
     out, wrong = [], []
     for path, doc, family in profiles(apps):
         at = path.relative_to(REPO)
-        has = bool((doc.get("spec") or {}).get("upstream"))
+        has = bool((doc.get("spec") or {}).get("upstream")) or bool(maven_entries(doc))
         reason = str(((doc.get("metadata") or {}).get("annotations") or {}).get(NONE_ANNOTATION) or "").strip()
         if has and reason:
             wrong.append(f"{at}: spec.upstream and {NONE_ANNOTATION} both; keep one")
@@ -264,6 +299,10 @@ def problems(entry: dict) -> list[str]:
     """What is wrong with one entry: what the platform's schema refuses, and
     what this script cannot act on."""
     at = f"{entry['path'].relative_to(REPO)}: spec.upstream {entry.get('name')!r}"
+    if entry["source"] == "maven":
+        at = f"{entry['path'].relative_to(REPO)}: {MAVEN_ANNOTATION} {entry.get('name')!r}"
+        if entry.get("malformed"):
+            return [f"{at}: is not a YAML list of entries"]
     out = []
     for field in ("name", "source", "repository", "versionFile", "key", "checksum", "maintainer"):
         if not entry.get(field):
@@ -277,8 +316,11 @@ def problems(entry: dict) -> list[str]:
         out.append(f"{at}: source {source!r} is none of {sorted(KINDS)}")
     if checksum not in CHECKSUMS:
         out.append(f"{at}: checksum {checksum!r} is none of {sorted(CHECKSUMS)}")
-    if entry.get("asset") and source not in ("github-releases", "helm"):
-        out.append(f"{at}: asset is for source github-releases, and the chart's name for helm")
+    if entry.get("asset") and source not in ("github-releases", "helm", "maven"):
+        out.append(
+            f"{at}: asset is for source github-releases, the chart's name for helm, "
+            "and groupId:artifactId[:extension] for maven"
+        )
     if checksum in HEX and not entry.get("checksumKey"):
         out.append(f"{at}: checksum {checksum} needs checksumKey")
     if entry.get("series") and not SERIES.match(str(entry["series"])):
@@ -297,6 +339,11 @@ def problems(entry: dict) -> list[str]:
         out.append(f"{at}: repository is owner/name on GitHub")
     if source == "helm" and not entry["repository"].startswith("https://"):
         out.append(f"{at}: repository is the chart repository's https:// URL, the one its index.yaml is at")
+    if source == "maven":
+        if not entry["repository"].startswith("https://"):
+            out.append(f"{at}: repository is the Maven repository's https:// URL")
+        if not MAVEN_ASSET.fullmatch(str(entry.get("asset") or "")):
+            out.append(f"{at}: asset is groupId:artifactId, or groupId:artifactId:extension")
     file = REPO / entry["versionFile"]
     if not file.is_file():
         out.append(f"{at}: versionFile {entry['versionFile']} does not exist")
@@ -396,23 +443,73 @@ def helm_newest(repository: str, name: str, pattern: str, min_age: str = "") -> 
         version = str(e.get("version") or "")
         if not stable(version) or not old_enough(str(e.get("created") or "1970-01-01T00:00:00Z"), min_age or None, now):
             continue
-        if SERIES.match(pattern):
-            ok = in_series(version, pattern)
-        elif pattern.startswith(">="):
-            ok = core_key(version) >= core_key(pattern[2:].strip())
-        else:
-            ok = version == pattern
-        if ok:
+        if matches(version, pattern):
             fit.append(version)
     if not fit:
         raise SystemExit(f"{repository} has no {name} in {pattern}" + (f" {min_age} old" if min_age else ""))
     return max(fit, key=core_key)
 
 
+MAVEN_ASSET = re.compile(r"[\w.-]+:[\w.-]+(?::[\w.-]+)?")
+
+
+def maven_artifact(repository: str, asset: str) -> tuple[str, str, str]:
+    """The URL of an artifact's directory, its artifactId and extension."""
+    group, artifact, *rest = asset.split(":")
+    return f"{repository.rstrip('/')}/{group.replace('.', '/')}/{artifact}", artifact, (rest or ["jar"])[0]
+
+
+def maven_newest(repository: str, asset: str, pattern: str, min_age: str = "") -> str:
+    """The newest stable version of a Maven artifact that is in pattern and
+    min_age old. maven-metadata.xml lists versions without dates, so a
+    release's age is its .pom's Last-Modified, asked newest first."""
+    base, artifact, _ = maven_artifact(repository, asset)
+    with fetch(f"{base}/maven-metadata.xml") as answer:
+        listed = [v.text.strip() for v in ElementTree.parse(answer).iter("version") if v.text]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for version in sorted((v for v in listed if stable(v) and matches(v, pattern)), key=core_key, reverse=True):
+        if not min_age:
+            return version
+        with fetch(f"{base}/{version}/{artifact}-{version}.pom") as answer:
+            made = email.utils.parsedate_to_datetime(answer.headers["Last-Modified"])
+        if old_enough(made.isoformat(), min_age, now):
+            return version
+    raise SystemExit(f"{base} has no version in {pattern}" + (f" {min_age} old" if min_age else ""))
+
+
+def maven_checksum(repository: str, asset: str, version: str) -> str:
+    """The SHA-256 of one Maven artifact, once its bytes match the SHA-1 the
+    repository publishes beside it."""
+    base, artifact, extension = maven_artifact(repository, asset)
+    url = f"{base}/{version}/{artifact}-{version}.{extension}"
+    with fetch(f"{url}.sha1") as answer:
+        published = answer.read().decode().split()[0].lower()
+    sha1, sha256 = hashlib.sha1(), hashlib.sha256()
+    with fetch(url) as body:
+        for block in iter(lambda: body.read(1 << 20), b""):
+            sha1.update(block)
+            sha256.update(block)
+    if sha1.hexdigest() != published:
+        raise SystemExit(f"{url} has SHA-1 {sha1.hexdigest()}, and the repository publishes {published}")
+    return sha256.hexdigest()
+
+
+def matches(version: str, pattern: str) -> bool:
+    """Whether version is in pattern: a series 18.x, >=1.2.3, or one version."""
+    if SERIES.match(pattern):
+        return in_series(version, pattern)
+    if pattern.startswith(">="):
+        return core_key(version) >= core_key(pattern[2:].strip())
+    return version == pattern
+
+
 def verify(kind: str, repository: str, version: str, asset: str = "") -> str:
     """The checksum of one release, read from upstream. A project tags a
     release v1.2.3 or 1.2.3; both are tried. A chart in a Helm repository
-    (an https:// repository, asset its name) is the .tgz its index lists."""
+    (an https:// repository, asset its name) is the .tgz its index lists; a
+    Maven artifact (asset groupId:artifactId[:extension]) the file itself."""
+    if repository.startswith("https://") and ":" in asset:
+        return maven_checksum(repository, asset, version)
     if repository.startswith("https://"):
         listed = [
             e for e in (helm_index(repository).get("entries") or {}).get(asset) or [] if str(e.get("version")) == version
@@ -512,7 +609,7 @@ def version_source(entry: dict, pattern: str, min_age: str | None) -> dict:
         if pin["suffix"]:
             source["transformers"].append({"trimsuffix": pin["suffix"]})
         return source
-    if entry["source"] == "helm":
+    if entry["source"] in ("helm", "maven"):
         command = [
             sys.executable,
             str(pathlib.Path(__file__).resolve()),
@@ -1307,7 +1404,8 @@ def security(chosen: list[dict]) -> tuple[list[dict], list[tuple[dict, str]], li
                 ]
             else:
                 # A Helm chart: its images are entries of their own, and a
-                # chart repository publishes no advisories.
+                # chart repository publishes no advisories; nor does a
+                # Maven repository.
                 found = []
         except (OSError, ValueError, subprocess.SubprocessError) as err:
             errors.append(f"{pipeline_name(e)}: {err}")
@@ -1780,7 +1878,8 @@ def builds_mode(args: argparse.Namespace) -> int:
 def main() -> int:
     global REPO
     if len(sys.argv) > 1 and sys.argv[1] == "newest":
-        print(helm_newest(*sys.argv[2:6]))
+        newest = maven_newest if ":" in sys.argv[3] else helm_newest
+        print(newest(*sys.argv[2:6]))
         return 0
     if len(sys.argv) > 1 and sys.argv[1] == "verify":
         print(verify(*sys.argv[2:6]))

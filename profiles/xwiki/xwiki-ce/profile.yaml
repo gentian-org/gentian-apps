@@ -32,11 +32,24 @@ metadata:
     gentianos.io/profile-name: xwiki-ce
     gentianos.io/profile-family: xwiki
     gentianos.io/profile-edition: ce
+  annotations:
+    # Maven artifacts, which spec.upstream has no source for: followed by
+    # scripts/upstream.py like the entries there. XWiki itself (XWIKI_VERSION,
+    # the base image and the Standard Flavor XIP) is not followed yet.
+    gentianos.io/upstream-maven: |
+      - name: oidc-authenticator
+        repository: https://nexus.xwiki.org/nexus/content/repositories/releases
+        asset: org.xwiki.contrib.oidc:oidc-authenticator
+        versionFile: images/xwiki/versions.env
+        key: OIDC_VERSION
+        checksum: sha256-of-asset
+        checksumKey: OIDC_SHA256
+        maintainer: brandli
 spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.4-dev"
+  version: "0.5.5-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum. The chart
   # is installed from our mirror of it (charts/xwiki/UPSTREAM).

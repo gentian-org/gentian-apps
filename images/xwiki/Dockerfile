@@ -23,6 +23,7 @@ ARG OIDC_VERSION
 # ---------------------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM docker.io/library/maven:3.10.0-eclipse-temurin-27@sha256:a83dca2f65c72ace081f55a63231adbd6d88741caa4fdc68f7d5c9e450d1070c AS oidcdeps
 ARG OIDC_VERSION
+ARG OIDC_SHA256
 WORKDIR /build
 COPY oidc-pom.xml pom.xml
 # Copy the OIDC contrib jars + their non-platform deps (Nimbus, etc.). The
@@ -45,6 +46,7 @@ RUN set -eu; \
       sleep 20; \
     done; \
     [ "${ok}" = 1 ]; \
+    echo "${OIDC_SHA256}  /oidc-libs/oidc-authenticator-${OIDC_VERSION}.jar" | sha256sum -c -; \
     ls -1 /oidc-libs
 
 # ---------------------------------------------------------------------------
