@@ -29,6 +29,31 @@ engines: [duckduckgo, mojeek, brave]
 # Seconds an engine may take. One that takes longer is left out of the answer.
 requestTimeout: 6
 
+# The tool server beside SearXNG (images/search-bridge): it offers the
+# tenant's agents one tool, search-web, over MCP, and asks SearXNG in the same
+# pod. Off, the pod runs SearXNG alone and the Service has no such port.
+tools:
+  enabled: false
+  image:
+    repository: ghcr.io/gentian-org/search-bridge
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  port: 8765
+  resources:
+    requests:
+      cpu: "5m"
+      memory: "16Mi"
+    limits:
+      memory: "64Mi"
+  # The image runs as a user of its own, not SearXNG's.
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    capabilities:
+      drop: ["ALL"]
+
 resources:
   requests:
     cpu: "20m"
