@@ -47,7 +47,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.10-dev"
+  version: "0.5.11-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
@@ -99,6 +99,11 @@ spec:
       integrations:
         web-search:
           endpointKey: gentian.webSearch.url
+        # Where the tenant's agent tools answer, and the realm client a
+        # person signs in through to use them, once granted.
+        agent-tools:
+          endpointKey: gentian.agentTools.url
+          clientKey: gentian.agentTools.client
     # This chart does not use the extraVolumes/extraVolumeMounts convention, so
     # the platform is told where to put a volume it has to mount (the staging CA
     # trust bundle). It used to special-case the app name in app-default.
@@ -251,8 +256,26 @@ spec:
               name: open-webui-ce-sensitive-values
               key: integration-web-search-endpoint
               optional: true
+      # The tenant's agent tools (spec.integrations below): the public address
+      # of the tool gateway's token entry, and the id of the realm client a
+      # person signs in through. Empty until a component that provides them is
+      # installed, its entry approved and the use granted; the command below
+      # adds and removes the tool server connection by them.
+        - name: AGENT_TOOLS_URL
+          valueFrom:
+            secretKeyRef:
+              name: open-webui-ce-sensitive-values
+              key: integration-agent-tools-endpoint
+              optional: true
+        - name: AGENT_TOOLS_CLIENT
+          valueFrom:
+            secretKeyRef:
+              name: open-webui-ce-sensitive-values
+              key: integration-agent-tools-client
+              optional: true
 
-      # Applies WEB_SEARCH_URL, then starts the app as the image does.
+      # Applies WEB_SEARCH_URL and AGENT_TOOLS_URL, then starts the app as the
+      # image does.
       #
       # Open WebUI stores its settings in its database at first start and
       # prefers them to the environment from then on, so the environment alone
@@ -261,15 +284,29 @@ spec:
       # so does what they changed about this one while its address is the same.
       # Whatever goes wrong here, the app starts.
       #
+      # The agent tools are one tool server connection, with the id
+      # agent-bridges: the address a person is sent back to after signing in
+      # carries that id, and the tool gateway's profile names it. The
+      # connection is the platform's: it is written, kept and removed by the
+      # two values above, and every other connection is an administrator's and
+      # left alone. Its client is public (no secret, PKCE), which Open WebUI
+      # runs but its settings screen cannot enter, so the record it keeps for
+      # a client is written here, sealed with the key it seals its own with.
+      # Everybody may use the connection; each person signs in to it once, and
+      # the gateway lists them the tools of the apps they may use.
+      #
       # Answers are made from the results' titles and excerpts. The pages
       # themselves are not read: this app reaches nothing outside the cluster.
       command:
         - python3
         - -c
         - |
-          import json, os, re, sqlite3, time
+          import base64, hashlib, json, os, re, sqlite3, time
 
           want = os.environ.get("WEB_SEARCH_URL", "").strip()
+          tools = os.environ.get("AGENT_TOOLS_URL", "").strip()
+          tools_client = os.environ.get("AGENT_TOOLS_CLIENT", "").strip()
+          TOOLS_ID = "agent-bridges"
           on = {
               "web.search.enable": True,
               "web.search.engine": "searxng",
@@ -306,6 +343,68 @@ spec:
               db.commit()
               db.close()
               return "turned on" if want else "turned off"
+
+          def tools_connection():
+              from cryptography.fernet import Fernet
+              key = os.environ.get("OAUTH_CLIENT_INFO_ENCRYPTION_KEY") or os.environ.get("WEBUI_SECRET_KEY", "")
+              key = key.encode() if len(key) == 44 else base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest())
+              client = {
+                  "client_id": tools_client,
+                  "client_name": "Open WebUI",
+                  "token_endpoint_auth_method": "none",
+                  "redirect_uris": [os.environ["WEBUI_URL"].rstrip("/") + "/oauth/clients/mcp:" + TOOLS_ID + "/callback"],
+                  "grant_types": ["authorization_code", "refresh_token"],
+                  "response_types": ["code"],
+                  "scope": "openid",
+                  # The realm people sign in to this app at is the one the
+                  # entry's tokens come from.
+                  "issuer": os.environ["OPENID_PROVIDER_URL"],
+                  # What the entry's tokens are made out to: its own address.
+                  "resource": "/".join(tools.split("/")[:3]),
+              }
+              return {
+                  "url": tools, "path": "", "type": "mcp", "auth_type": "oauth_2.1_static", "key": "",
+                  "config": {"enable": True,
+                             "access_grants": [{"principal_type": "user", "principal_id": "*", "permission": "read"}]},
+                  "info": {"id": TOOLS_ID, "name": "Agent bridges",
+                           "description": "The tools of the workspace's apps, as the person signed in.",
+                           "oauth_client_id": tools_client,
+                           "oauth_client_info": Fernet(key).encrypt(json.dumps(client).encode()).decode()},
+              }
+
+          def apply_tools():
+              path = os.path.join(os.environ.get("DATA_DIR") or "/app/backend/data", "webui.db")
+              on = bool(tools and tools_client)
+              if not os.path.exists(path):
+                  return "first start"
+              db = sqlite3.connect(path, timeout=30)
+              if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='config'").fetchone():
+                  return "first start"
+              row = db.execute("SELECT value FROM config WHERE key = 'tool_server.connections'").fetchone()
+              have = (json.loads(row[0]) if row and isinstance(row[0], (str, bytes)) else row[0] if row else None) or []
+              ours = [c for c in have if (c.get("info") or {}).get("id") == TOOLS_ID]
+              same = [c for c in ours if c.get("url") == tools and (c.get("info") or {}).get("oauth_client_id") == tools_client
+                      and c.get("auth_type") == "oauth_2.1_static"]
+              if on and len(ours) == 1 and same or not on and not ours:
+                  return "unchanged"
+              new = [c for c in have if (c.get("info") or {}).get("id") != TOOLS_ID] + ([tools_connection()] if on else [])
+              db.execute("INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) "
+                         "DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                         ("tool_server.connections", json.dumps(new), int(time.time())))
+              db.commit()
+              db.close()
+              return "connected" if on else "removed"
+
+          if tools and tools_client:
+              # What the first start stores.
+              try:
+                  os.environ["TOOL_SERVER_CONNECTIONS"] = json.dumps([tools_connection()])
+              except Exception as e:
+                  print(f"agent tools: connection not prepared: {e}", flush=True)
+          try:
+              print("agent tools: " + apply_tools(), flush=True)
+          except Exception as e:
+              print(f"agent tools: settings not applied: {e}", flush=True)
 
           if want:
               # What the first start stores.
@@ -451,10 +550,14 @@ spec:
       protocol: http-html
 
   # Optional: the app runs without it, and offers no web search then.
+  # Nor with the second: it offers no agent tools then.
   integrations:
     - contract: web-search
       capabilities:
         - search
+    - contract: agent-tools
+      capabilities:
+        - call
 
   secrets:
     derived:
