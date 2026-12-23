@@ -73,6 +73,29 @@ spec:
             - {name: config, mountPath: /etc/searxng, readOnly: true}
             - {name: cache, mountPath: /var/cache/searxng}
             - {name: tmp, mountPath: /tmp}
+        {{- if .Values.tools.enabled }}
+        - name: tools
+          image: "{{ .Values.tools.image.repository }}:{{ .Values.tools.image.tag }}"
+          imagePullPolicy: {{ .Values.tools.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.tools.securityContext | nindent 12 }}
+          env:
+            - name: LISTEN
+              value: ":{{ .Values.tools.port }}"
+            - name: SEARCH_URL
+              value: "http://127.0.0.1:{{ .Values.port }}/search"
+          ports:
+            - name: mcp
+              containerPort: {{ .Values.tools.port }}
+          readinessProbe:
+            httpGet: {path: /healthz, port: mcp}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: mcp}
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.tools.resources | nindent 12 }}
+        {{- end }}
       volumes:
         - name: config
           configMap:

@@ -948,6 +948,9 @@ jobs:
           publish: ${{ needs.release-gate.outputs.publish }}
           branch-versions: ${{ needs.release-gate.outputs.develop }}
 
+  # The search bridge: charts/searxng runs SearXNG, upstream's image, and
+  # beside it the tool server built here (images/search-bridge), which the
+  # profile names by this build's tag.
   build-searxng-chart:
     needs: [release-gate, scope]
     if: needs.scope.outputs.relevant == 'true'
@@ -955,8 +958,18 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Build and push the tool server's image
+        uses: ./.github/actions/image
+        with:
+          dir: images/search-bridge
+          platforms: linux/amd64,linux/arm64
+          publish: ${{ needs.release-gate.outputs.publish }}
+          develop-tag: ${{ needs.release-gate.outputs.develop_tag }}
+          name: search-bridge
+          versions: images/search-bridge/versions.env
       - name: Package and push chart
         uses: ./.github/actions/chart
         with:
