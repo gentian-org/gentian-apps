@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ComponentProfile — Search Bridge (web search for the tenant's apps and agents)
+#
+# Source: charts/searxng, a first-party chart around the official
+#   docker.io/searxng/searxng image, unmodified, with the tool server of
+#   images/search-bridge beside it in the same pod. Upstream publishes no
+#   chart it maintains.
+#
+# A bridge to the outside. Nobody opens it, and it has no route and no tile.
+# It has two ways, and the tenant's perimeter approver approves each on its
+# own:
+#
+#   apps    an app of the tenant that asks for the contract web-search and is
+#           granted it asks SearXNG inside the tenant's namespace and gets
+#           JSON back. Open WebUI is one.
+#   agents  the tenant's agents call one tool, search-web, through the
+#           component that checks tool calls for a person. The tool server
+#           asks the same SearXNG.
+#
+# It has no accounts and keeps nothing. It returns titles, addresses and
+# excerpts; no page is fetched.
+#
+# ── What leaves the cluster ─────────────────────────────────────────────────
+# The words searched for, to the search engines the chart names, from the
+# cluster's address and without anything that says who asked. That is the one
+# egress request below, and until the tenant's perimeter approver has answered
+# it the bridge waits. The hosts and the chart's `engines` belong together: an
+# engine whose host is not here gives no results.
+#
+# Secret inventory:
+#   Generated (1), secrets.generated:
+#     secret_key → secret: what SearXNG signs with; it does not start without
+apiVersion: gentianos.io/v1alpha1
+kind: ComponentProfile
+metadata:
+  name: search-bridge-ce
+  labels:
+    gentianos.io/profile-name: search-bridge-ce
+    gentianos.io/profile-family: search-bridge
+    gentianos.io/profile-edition: ce
+  annotations:
+    gentianos.io/upstream-none: "SearXNG's image tags are a date and a commit (2026.12.22-3d7dbb6a3), which no update can be matched to; a new one is pinned by hand in charts/searxng/values.yaml."
+spec:
+  classes:
+    - bridge
+  trustTier: certified
+  version: "0.2.0-dev"
+  launch: none
+  package:
+    # Requests per tenant size, merged over extraValues: small is what the
+    # chart states; medium doubles the CPU and takes half as much memory again,
+    # large four times the CPU and twice the memory.
+    sizes:
+      medium:
+        resources:
+          requests:
+            cpu: 40m
+            memory: 240Mi
+      large:
+        resources:
+          requests:
+            cpu: 80m
+            memory: 320Mi
+    chart:
+      repository: "oci://ghcr.io/gentian-org/charts"
+      name: searxng
+      # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
+      version: "0.2.0-develop.bdf6a66"
+
+    extraValues:
+      fullnameOverride: "search-bridge-ce"
+      # The tool server of the way from the agents, at this build
+      # (images/search-bridge).
+      tools:
+        enabled: true
+        image:
+          repository: ghcr.io/gentian-org/search-bridge
+          tag: develop-bdf6a66
+
+  requires:
+    # The oldest platform version line this build runs on (docs/profile-bundles.md).
+    platform: ">=0.5"
+    privileges:
+      egress:
+        - name: search-engines
+          hosts:
+            - html.duckduckgo.com
+            - search.brave.com
+            - www.mojeek.com
+          reason: "Sends the words an app or an agent searches for to DuckDuckGo, Brave Search and Mojeek and brings back their results. Who asked is not sent."
+
+  # The contract of the way from the apps, and nothing else.
+  provides:
+    - name: web-search
+      protocol: http-json
+      endpoint:
+        service: search-bridge-ce
+        port: 8080
+        path: /search
+
+  bridge:
+    ways:
+      - name: apps
+        caller: apps
+        callee: outside
+        protocol: http
+        speaksAs: tenant
+        contract: web-search
+      - name: agents
+        caller: agents
+        callee: outside
+        protocol: mcp
+        speaksAs: tenant
+        endpoint:
+          service: search-bridge-ce
+          port: 8765
+          path: /mcp
+        tools:
+          - {name: search-web, version: 1, class: read}
+
+  secrets:
+    generated:
+      - name: secret_key
+        valuePath: "secret"
+
+  # Not characterized against the customization ladder.
+  customization:
+    grade: unknown
+    supportedRungs: [L0, L4]
