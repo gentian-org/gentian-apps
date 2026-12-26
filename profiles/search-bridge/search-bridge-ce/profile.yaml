@@ -44,7 +44,7 @@ spec:
   classes:
     - bridge
   trustTier: certified
-  version: "0.2.0-dev"
+  version: "0.2.1-dev"
   launch: none
   package:
     # Requests per tenant size, merged over extraValues: small is what the
@@ -65,7 +65,7 @@ spec:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: searxng
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.2.0-develop.bdf6a66"
+      version: "0.2.1-develop.662d617"
 
     extraValues:
       fullnameOverride: "search-bridge-ce"
@@ -86,8 +86,8 @@ spec:
           hosts:
             - html.duckduckgo.com
             - search.brave.com
-            - www.mojeek.com
-          reason: "Sends the words an app or an agent searches for to DuckDuckGo, Brave Search and Mojeek and brings back their results. Who asked is not sent."
+            - search.yahoo.com
+          reason: "Sends the words an app or an agent searches for to DuckDuckGo, Brave Search and Yahoo and brings back their results. Who asked is not sent."
 
   # The contract of the way from the apps, and nothing else.
   provides:
