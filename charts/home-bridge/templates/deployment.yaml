@@ -111,7 +111,13 @@ spec:
             # follows it in place (no subPath), so a change reaches the
             # running pod.
             - {name: vouching, mountPath: /var/run/gentian/vouching, readOnly: true}
+            # Where a file is held whose length the outside service does not
+            # name, until the home has it.
+            - {name: tmp, mountPath: /tmp}
       volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpSizeLimit }}
         # Two Secrets in one directory: the client the platform made for the
         # bridge in the tenant's realm, and the key it issued the bridge to
         # sign with. Either may not be there yet: the pod starts, and the

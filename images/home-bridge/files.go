@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"sort"
 )
@@ -612,7 +613,10 @@ func (m *mirror) keep(it FileItem, dest, etag string) {
 
 // transfer streams a file from the outside service into the home: what is
 // read from the one is what is written to the other, and no more of it is
-// in memory at a time than a buffer.
+// in memory at a time than a buffer. A file whose length the service names
+// goes straight through. One whose length it does not name is held on disk
+// first, so the home is told the length and never keeps a part of a file
+// that turns out too large or breaks off.
 func (m *mirror) transfer(it FileItem, target, ifMatch string, fresh bool) (string, error) {
 	ctx, cancel := context.WithTimeout(m.ctx, transferTimeout)
 	defer cancel()
@@ -628,41 +632,57 @@ func (m *mirror) transfer(it FileItem, target, ifMatch string, fresh bool) (stri
 	if length > m.e.MaxFileBytes {
 		return "", errTooLarge
 	}
-	limited := &capped{r: body, left: m.e.MaxFileBytes}
+	var from io.Reader = body
+	if length < 0 {
+		held, n, err := hold(body, min(m.e.MaxFileBytes, maxHeldBytes))
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = held.Close() }()
+		from, length = held, n
+	}
+	limited := &capped{r: from, left: m.e.MaxFileBytes}
 	etag, err := m.dav.put(ctx, target, "application/octet-stream", limited, length, ifMatch, fresh)
-	if limited.over || limited.err != nil {
-		if length < 0 {
-			m.discard(it.ID, target, ifMatch)
-		}
-		if limited.over {
-			return "", errTooLarge
-		}
+	if limited.over {
+		return "", errTooLarge
+	}
+	if limited.err != nil {
 		return "", fmt.Errorf("the download broke off: %w", limited.err)
 	}
 	return etag, err
 }
 
-// discard removes what a transfer that broke off left at the home. A home
-// told the length refuses a body that ends early by itself; one that was
-// not told (the service named none) may keep the part that came. The part is
-// removed, and with it the mirror's claim to a copy there, so the file comes
-// anew.
-func (m *mirror) discard(id, target, ifMatch string) {
-	st, err := m.dav.stat(m.ctx, target)
-	if err != nil || !st.Exists || st.Folder || (ifMatch != "" && st.ETag == ifMatch) {
-		return
+// maxHeldBytes is the most of a file of unknown length that is held on disk.
+// A larger one is left out like one over the limit.
+const maxHeldBytes = int64(256) << 20
+
+// hold reads a body of unknown length into a file in the temporary
+// directory and answers the file, at its start, with its length. The file
+// has no name by then: closing it frees the space.
+func hold(body io.Reader, limit int64) (*os.File, int64, error) {
+	f, err := os.CreateTemp("", "home-bridge-*")
+	if err != nil {
+		return nil, 0, fmt.Errorf("no place to hold a file of unknown length: %w", err)
 	}
-	if err := m.dav.remove(m.ctx, target, st.ETag); err != nil {
-		m.e.Log.Warn("a part of a file was not removed", "person", m.person, "item", id, "error", err.Error())
-		return
+	_ = os.Remove(f.Name())
+	n, err := io.Copy(f, io.LimitReader(body, limit+1))
+	if err == nil && n > limit {
+		err = errTooLarge
+	} else if err != nil {
+		err = fmt.Errorf("the download broke off: %w", err)
 	}
-	if p := m.pairs[id]; p != nil {
-		_ = m.unpair(p)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
 	}
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	return f, n, nil
 }
 
-// capped reads up to a limit and fails past it: a file whose length the
-// service did not name is still not brought when it is too large.
+// capped reads up to a limit and fails past it, and keeps the error a read
+// broke off with.
 type capped struct {
 	r    io.Reader
 	left int64

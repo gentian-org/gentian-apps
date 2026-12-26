@@ -107,3 +107,7 @@ podAnnotations: {}
 # no ingress. Its one port answers the health check.
 ingress:
   enabled: false
+
+# Room for a file whose length the outside service does not name: it is held
+# here until the home has it. The bridge holds at most 256 MiB of one file.
+tmpSizeLimit: 512Mi
