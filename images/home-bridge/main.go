@@ -2,9 +2,10 @@
 
 // The home bridge keeps a person's files, calendars and contacts at an
 // outside service -- Microsoft 365 or Google Workspace, by DRIVER -- in step
-// with the tenant's home, which speaks WebDAV, CalDAV and CardDAV. It works
-// one way, from the outside service into the home, and asks the outside
-// service for read access only.
+// with the tenant's home, which speaks WebDAV, CalDAV and CardDAV. A kind
+// goes one way, from the outside service into the home, unless the workspace
+// set it to go both ways and the person granted writing at the outside
+// service: then what changes in the home is written back as well.
 //
 // It acts for the people linked to it (the registrar names them): the
 // liaison holds each one's sign-in at the outside service and hands out the

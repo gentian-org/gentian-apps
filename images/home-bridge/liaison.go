@@ -35,6 +35,19 @@ type Credential struct {
 	Token   string
 	Expires time.Time // zero where the liaison names no end
 	Scopes  []string
+	// Both are the kinds the workspace set to go both ways: what changes
+	// in the home is written back to the outside service too.
+	Both []Kind
+}
+
+// both reports whether the workspace set a kind to go both ways.
+func (c Credential) both(kind Kind) bool {
+	for _, k := range c.Both {
+		if k == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // KindReport is how one kind went for one person in one round.
@@ -83,6 +96,7 @@ func (l *Liaison) Credential(ctx context.Context, person string) (Credential, er
 		Credential string   `json:"credential"`
 		ExpiresAt  int64    `json:"expires_at"`
 		Scopes     []string `json:"scopes"`
+		Both       []string `json:"both"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&answer); err != nil || answer.Credential == "" {
 		return Credential{}, errors.New("the liaison answered with no credential")
@@ -95,6 +109,12 @@ func (l *Liaison) Credential(ctx context.Context, person string) (Credential, er
 	// answers them: both are taken.
 	for _, s := range answer.Scopes {
 		c.Scopes = append(c.Scopes, strings.Fields(s)...)
+	}
+	for _, k := range answer.Both {
+		switch kind := Kind(strings.ToLower(strings.TrimSpace(k))); kind {
+		case Files, Calendars, Contacts:
+			c.Both = append(c.Both, kind)
+		}
 	}
 	return c, nil
 }

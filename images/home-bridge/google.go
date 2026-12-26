@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,12 +16,14 @@ import (
 
 // Google Workspace: Drive v3 (a listing of My Drive, then its changes),
 // Calendar v3 and People v1 (each a listing, then what changed since the
-// token the service gave for coming back).
+// token the service gave for coming back). What is written there is in
+// google_write.go.
 
 const (
 	googleDriveBase    = "https://www.googleapis.com/drive/v3"
 	googleCalendarBase = "https://www.googleapis.com/calendar/v3"
 	googlePeopleBase   = "https://people.googleapis.com/v1"
+	googleUploadBase   = "https://www.googleapis.com/upload/drive/v3"
 )
 
 // Google is the driver for Google Workspace.
@@ -30,10 +33,11 @@ type Google struct {
 	drive    string
 	calendar string
 	people   string
+	upload   string // where Drive takes a file's content
 }
 
 func newGoogle() *Google {
-	return &Google{api: newAPI(), drive: googleDriveBase, calendar: googleCalendarBase, people: googlePeopleBase}
+	return &Google{api: newAPI(), drive: googleDriveBase, calendar: googleCalendarBase, people: googlePeopleBase, upload: googleUploadBase}
 }
 
 func (g *Google) Name() string        { return "google" }
@@ -41,7 +45,8 @@ func (g *Google) Label() string       { return "Google" }
 func (g *Google) Prefix() string      { return "google" }
 func (g *Google) FilesFolder() string { return "Google Drive" }
 
-// Granted: the read-only scope of the kind, or the full one that holds it.
+// Granted: the read-only scope of the kind, or the full one, which allows
+// writing and holds it.
 func (g *Google) Granted(kind Kind, scopes []string) bool {
 	if len(scopes) == 0 {
 		return true
@@ -50,6 +55,17 @@ func (g *Google) Granted(kind Kind, scopes []string) bool {
 	for _, s := range scopes {
 		s = strings.TrimSpace(s)
 		if s == "https://www.googleapis.com/auth/"+name+".readonly" || s == "https://www.googleapis.com/auth/"+name {
+			return true
+		}
+	}
+	return false
+}
+
+// GrantedWrite: the full scope of the kind.
+func (g *Google) GrantedWrite(kind Kind, scopes []string) bool {
+	name := map[Kind]string{Files: "drive", Calendars: "calendar", Contacts: "contacts"}[kind]
+	for _, s := range scopes {
+		if strings.TrimSpace(s) == "https://www.googleapis.com/auth/"+name {
 			return true
 		}
 	}
@@ -81,6 +97,21 @@ type driveFile struct {
 
 const driveFileFields = "id,name,mimeType,parents,trashed,md5Checksum,modifiedTime,size,ownedByMe"
 
+// own reports whether a file is one of Google's own sorts (a document, a
+// folder, a form), which has no content of its own to replace.
+func (f driveFile) own() bool {
+	return strings.HasPrefix(f.MimeType, "application/vnd.google-apps.")
+}
+
+// stamp is what tells a file's content from another: its checksum, or for
+// what has none (Google's own documents) the time it last changed.
+func (f driveFile) stamp() string {
+	if f.MD5 != "" && !f.own() {
+		return f.MD5
+	}
+	return f.ModifiedTime
+}
+
 // item is a file of the drive as the bridge brings it; false for what it
 // does not bring: a shortcut, a form, a site and whatever else of Google's
 // own has no file to it, and what is in no folder of My Drive.
@@ -101,14 +132,11 @@ func (g *Google) item(f driveFile, rootID string) (FileItem, bool) {
 		if !strings.HasSuffix(strings.ToLower(it.Name), export[1]) {
 			it.Name += export[1]
 		}
-		it.Stamp = f.ModifiedTime
-	case strings.HasPrefix(f.MimeType, "application/vnd.google-apps."):
+		it.Stamp = f.stamp()
+	case f.own():
 		return FileItem{}, false
 	default:
-		it.Stamp = f.MD5
-		if it.Stamp == "" {
-			it.Stamp = f.ModifiedTime
-		}
+		it.Stamp = f.stamp()
 		if n, err := strconv.ParseInt(f.Size, 10, 64); err == nil {
 			it.Size = n
 		}
@@ -297,6 +325,8 @@ type googleWhen struct {
 type googlePerson struct {
 	Email       string `json:"email"`
 	DisplayName string `json:"displayName"`
+	// Self says the organizer is the calendar the event is read in.
+	Self bool `json:"self"`
 }
 
 type googleEvent struct {
@@ -388,6 +418,7 @@ func googleToEvent(ge googleEvent) (Event, error) {
 	for _, a := range ge.Attendees {
 		ev.Attendees = append(ev.Attendees, Attendee{Name: a.DisplayName, Email: a.Email})
 	}
+	ev.Shared = len(ev.Attendees) > 0 || (ge.Organizer.Email != "" && !ge.Organizer.Self)
 	var err error
 	if ge.Start.Date != "" {
 		ev.AllDay = true
@@ -419,6 +450,9 @@ type googleContact struct {
 	ETag         string `json:"etag"`
 	Metadata     struct {
 		Deleted bool `json:"deleted"`
+		// Sources are where the contact's data is from, each with a version;
+		// People asks for them back with a change.
+		Sources json.RawMessage `json:"sources"`
 	} `json:"metadata"`
 	Names []struct {
 		DisplayName string `json:"displayName"`

@@ -30,6 +30,9 @@ type fakeDriver struct {
 	eventsErr   map[string]error
 	contacts    ContactListing
 	asked       map[string][]string // cursors Events/People were asked with
+	write       map[Kind]bool       // the kinds the person granted writing for
+	writes      []string            // what was written to the service, in order
+	made        int                 // how many items the service made
 }
 
 func (d *fakeDriver) Name() string        { return "microsoft" }

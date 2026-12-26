@@ -39,9 +39,14 @@ type Pair struct {
 	// folder is not in a round's changes is known: the folder it is in at
 	// the outside service ("" is the top), its name there, and whether it is
 	// a folder itself.
+	// For an entry the home made, Name is the UID it has there, which it
+	// keeps when the outside service's version is written over it.
 	Parent string
 	Name   string
 	Folder bool
+	// OneWay marks an item that is never written back to the outside
+	// service: a document converted on the way, an event with attendees.
+	OneWay bool
 }
 
 // Store keeps the pairs, and per person the place the outside service was
@@ -159,6 +164,7 @@ CREATE TABLE IF NOT EXISTS home_bridge_pairs (
 	folder     boolean NOT NULL,
 	PRIMARY KEY (driver, person, kind, collection, item_id)
 );
+ALTER TABLE home_bridge_pairs ADD COLUMN IF NOT EXISTS one_way boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS home_bridge_cursors (
 	driver text NOT NULL,
 	person text NOT NULL,
@@ -182,7 +188,7 @@ func OpenPostgres(ctx context.Context, dsn, driver string) (*Postgres, error) {
 }
 
 func (s *Postgres) Pairs(ctx context.Context, person string, kind Kind) ([]Pair, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT collection, item_id, stamp, href, etag, parent, name, folder
+	rows, err := s.Pool.Query(ctx, `SELECT collection, item_id, stamp, href, etag, parent, name, folder, one_way
 		FROM home_bridge_pairs WHERE driver = $1 AND person = $2 AND kind = $3
 		ORDER BY collection, item_id`, s.Driver, person, string(kind))
 	if err != nil {
@@ -192,7 +198,7 @@ func (s *Postgres) Pairs(ctx context.Context, person string, kind Kind) ([]Pair,
 	var out []Pair
 	for rows.Next() {
 		p := Pair{Person: person, Kind: kind}
-		if err := rows.Scan(&p.Collection, &p.ID, &p.Stamp, &p.Href, &p.ETag, &p.Parent, &p.Name, &p.Folder); err != nil {
+		if err := rows.Scan(&p.Collection, &p.ID, &p.Stamp, &p.Href, &p.ETag, &p.Parent, &p.Name, &p.Folder, &p.OneWay); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -202,11 +208,11 @@ func (s *Postgres) Pairs(ctx context.Context, person string, kind Kind) ([]Pair,
 
 func (s *Postgres) Save(ctx context.Context, p Pair) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO home_bridge_pairs
-		(driver, person, kind, collection, item_id, stamp, href, etag, parent, name, folder)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		(driver, person, kind, collection, item_id, stamp, href, etag, parent, name, folder, one_way)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (driver, person, kind, collection, item_id) DO UPDATE
-		SET stamp = $6, href = $7, etag = $8, parent = $9, name = $10, folder = $11`,
-		s.Driver, p.Person, string(p.Kind), p.Collection, p.ID, p.Stamp, p.Href, p.ETag, p.Parent, p.Name, p.Folder)
+		SET stamp = $6, href = $7, etag = $8, parent = $9, name = $10, folder = $11, one_way = $12`,
+		s.Driver, p.Person, string(p.Kind), p.Collection, p.ID, p.Stamp, p.Href, p.ETag, p.Parent, p.Name, p.Folder, p.OneWay)
 	return err
 }
 

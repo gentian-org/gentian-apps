@@ -13,9 +13,10 @@ import (
 	"time"
 )
 
-// Microsoft 365, read through Microsoft Graph: OneDrive by its delta of the
-// whole drive, calendars and contacts by listing them (their change times
-// are the stamps, and what is no longer listed is gone).
+// Microsoft 365, through Microsoft Graph: OneDrive is read by its delta of
+// the whole drive, calendars and contacts by listing them (their change
+// times are the stamps, and what is no longer listed is gone). What is
+// written there is in microsoft_write.go.
 
 const graphBase = "https://graph.microsoft.com/v1.0"
 
@@ -33,8 +34,9 @@ func (m *Microsoft) Label() string       { return "Microsoft 365" }
 func (m *Microsoft) Prefix() string      { return "m365" }
 func (m *Microsoft) FilesFolder() string { return "OneDrive" }
 
-// Granted: the read scope of the kind, or one that holds it. Graph names a
-// scope bare or as an address under its own, and both are taken.
+// Granted: the read scope of the kind, or one that holds it, which the
+// scope for writing does. Graph names a scope bare or as an address under
+// its own, and both are taken.
 func (m *Microsoft) Granted(kind Kind, scopes []string) bool {
 	if len(scopes) == 0 {
 		return true
@@ -45,6 +47,19 @@ func (m *Microsoft) Granted(kind Kind, scopes []string) bool {
 		s = strings.TrimPrefix(s, "https://graph.microsoft.com/")
 		switch s {
 		case family + ".read", family + ".readwrite", family + ".read.all", family + ".readwrite.all":
+			return true
+		}
+	}
+	return false
+}
+
+// GrantedWrite: the scope of the kind that allows writing.
+func (m *Microsoft) GrantedWrite(kind Kind, scopes []string) bool {
+	family := map[Kind]string{Files: "files", Calendars: "calendars", Contacts: "contacts"}[kind]
+	for _, s := range scopes {
+		s = strings.ToLower(strings.TrimSpace(s))
+		s = strings.TrimPrefix(s, "https://graph.microsoft.com/")
+		if s == family+".readwrite" || s == family+".readwrite.all" {
 			return true
 		}
 	}
@@ -72,11 +87,22 @@ type driveItem struct {
 		ID   string `json:"id"`
 		Path string `json:"path"`
 	} `json:"parentReference"`
-	File    *struct{} `json:"file"`
-	Folder  *struct{} `json:"folder"`
+	File   *struct{} `json:"file"`
+	Folder *struct {
+		ChildCount int `json:"childCount"`
+	} `json:"folder"`
 	Deleted *struct{} `json:"deleted"`
 	Root    *struct{} `json:"root"`
 	Package *struct{} `json:"package"`
+}
+
+// stamp is what tells a file's content from another: the tag of the content
+// where Graph names one, else the tag of the item.
+func (it driveItem) stamp() string {
+	if it.CTag != "" {
+		return it.CTag
+	}
+	return it.ETag
 }
 
 // Files reads the drive's delta: everything the first time, then what
@@ -149,10 +175,7 @@ func (m *Microsoft) Files(ctx context.Context, token, cursor string) (FileListin
 			item.Parent = it.ParentReference.ID
 		}
 		if !item.Folder {
-			item.Stamp = it.CTag
-			if item.Stamp == "" {
-				item.Stamp = it.ETag
-			}
+			item.Stamp = it.stamp()
 			if it.Size != nil {
 				item.Size = *it.Size
 			}
@@ -274,9 +297,11 @@ type graphEvent struct {
 	Organizer             graphAddress     `json:"organizer"`
 	LastModifiedDateTime  string           `json:"lastModifiedDateTime"`
 	OriginalStartTimeZone string           `json:"originalStartTimeZone"`
+	IsOrganizer           *bool            `json:"isOrganizer"`
+	ETag                  string           `json:"@odata.etag"`
 }
 
-const graphEventFields = "id,subject,body,location,start,end,isAllDay,isCancelled,type,recurrence,attendees,organizer,lastModifiedDateTime,originalStartTimeZone"
+const graphEventFields = "id,subject,body,location,start,end,isAllDay,isCancelled,type,recurrence,attendees,organizer,lastModifiedDateTime,originalStartTimeZone,isOrganizer"
 
 // Events lists a calendar's events: single ones and the masters of series.
 // The occurrences of a series that were changed one by one (exceptions) are
@@ -336,6 +361,7 @@ func graphToEvent(ge graphEvent) (Event, error) {
 	for _, a := range ge.Attendees {
 		ev.Attendees = append(ev.Attendees, Attendee{Name: a.EmailAddress.Name, Email: a.EmailAddress.Address})
 	}
+	ev.Shared = len(ev.Attendees) > 0 || (ge.IsOrganizer != nil && !*ge.IsOrganizer)
 	var err error
 	if ge.IsAllDay {
 		// An all-day event starts and ends at midnight; its days are the
@@ -493,6 +519,7 @@ type graphContact struct {
 	Birthday             string      `json:"birthday"`
 	PersonalNotes        string      `json:"personalNotes"`
 	LastModifiedDateTime string      `json:"lastModifiedDateTime"`
+	ETag                 string      `json:"@odata.etag"`
 }
 
 const graphContactFields = "id,displayName,givenName,surname,middleName,emailAddresses,businessPhones,homePhones,mobilePhone,homeAddress,businessAddress,otherAddress,companyName,department,jobTitle,birthday,personalNotes,lastModifiedDateTime"
