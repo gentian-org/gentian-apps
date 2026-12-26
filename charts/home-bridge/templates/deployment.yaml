@@ -1,0 +1,134 @@
+{{- if not (has .Values.driver (list "microsoft" "google")) }}
+{{- fail "driver is required: microsoft or google" }}
+{{- end }}
+{{- /* No database named yet renders all the same: the platform fills the
+       Secret's name in, and the bridge stops at start until it has one. */ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "home-bridge.fullname" . }}
+  labels:
+    app.kubernetes.io/name: {{ include "home-bridge.name" . }}
+    app.kubernetes.io/instance: {{ include "home-bridge.fullname" . }}
+spec:
+  # One: two would bring the same people's things at once. And never two at
+  # a time, so the old pod goes before the new one comes.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "home-bridge.name" . }}
+      app.kubernetes.io/instance: {{ include "home-bridge.fullname" . }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "home-bridge.name" . }}
+        app.kubernetes.io/instance: {{ include "home-bridge.fullname" . }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      # Services of the namespace would otherwise set variables of their own
+      # in the pod; the bridge reads only what is set here.
+      enableServiceLinks: false
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        {{- if kindIs "string" . }}
+        - name: {{ . }}
+        {{- else }}
+        - {{ toYaml . | nindent 10 | trim }}
+        {{- end }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: home-bridge
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          {{- with .Values.componentKey.secretName }}
+          envFrom:
+            # REGISTRAR_URL and RIGHTS_CHECK_KEY. The platform writes the
+            # Secret; until it is there the bridge stops at start and the
+            # pod is started again.
+            - secretRef:
+                name: {{ . }}
+                optional: true
+          {{- end }}
+          env:
+            - {name: DRIVER, value: {{ .Values.driver | quote }}}
+            - {name: TENANT_ID, value: {{ .Values.tenantId | quote }}}
+            - {name: PROFILE, value: {{ .Values.profile | quote }}}
+            - {name: CONNECTION, value: {{ .Values.connection | quote }}}
+            - {name: HOME_FILES_URL, value: {{ .Values.homes.files.url | quote }}}
+            - {name: HOME_FILES_SCOPE, value: {{ .Values.homes.files.scope | quote }}}
+            - {name: HOME_CALENDARS_URL, value: {{ .Values.homes.calendars.url | quote }}}
+            - {name: HOME_CALENDARS_SCOPE, value: {{ .Values.homes.calendars.scope | quote }}}
+            - {name: HOME_CONTACTS_URL, value: {{ .Values.homes.contacts.url | quote }}}
+            - {name: HOME_CONTACTS_SCOPE, value: {{ .Values.homes.contacts.scope | quote }}}
+            - {name: VOUCHING_DIR, value: /var/run/gentian/vouching}
+            - {name: LIAISON_URL, value: {{ .Values.liaison.url | quote }}}
+            - name: DATABASE_URL
+              {{- if .Values.database.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret }}
+                  key: {{ .Values.database.existingSecretKey }}
+              {{- else }}
+              value: {{ .Values.database.url | quote }}
+              {{- end }}
+            - {name: INTERVAL, value: {{ .Values.interval | quote }}}
+            - {name: LISTEN, value: ":{{ .Values.port }}"}
+            {{- with .Values.filesFolder }}
+            - {name: FILES_FOLDER, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.maxFileBytes }}
+            - {name: MAX_FILE_BYTES, value: {{ . | toString | quote }}}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.port }}
+          readinessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            # Read when a person's token is asked for, never kept: the
+            # platform keeps the Secrets current, and a mounted Secret
+            # follows it in place (no subPath), so a change reaches the
+            # running pod.
+            - {name: vouching, mountPath: /var/run/gentian/vouching, readOnly: true}
+      volumes:
+        # Two Secrets in one directory: the client the platform made for the
+        # bridge in the tenant's realm, and the key it issued the bridge to
+        # sign with. Either may not be there yet: the pod starts, and the
+        # bridge asks for no person's token until both are.
+        - name: vouching
+          projected:
+            sources:
+              {{- with .Values.vouching.secretName }}
+              - secret:
+                  name: {{ . }}
+                  optional: true
+              {{- end }}
+              {{- with .Values.vouching.keySecretName }}
+              - secret:
+                  name: {{ . }}
+                  optional: true
+              {{- end }}
+              {{- if not (or .Values.vouching.secretName .Values.vouching.keySecretName) }}
+              []
+              {{- end }}

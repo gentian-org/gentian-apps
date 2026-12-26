@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// The liaison keeps each person's sign-in at the outside service. The bridge
+// asks it for the credential of the moment, and tells it after each round
+// how the round went, which is what the person sees.
+
+// ErrNotConnected is the liaison's answer for a person whose sign-in at the
+// outside service is not there (anymore).
+var ErrNotConnected = errors.New("the person is not connected to the outside service")
+
+// Liaison is the bridge's connection at the liaison.
+type Liaison struct {
+	URL        string // LIAISON_URL
+	Key        string // RIGHTS_CHECK_KEY
+	Connection string // CONNECTION
+	Client     *http.Client
+}
+
+// Credential is a person's access to the outside service for now.
+type Credential struct {
+	Token   string
+	Expires time.Time // zero where the liaison names no end
+	Scopes  []string
+}
+
+// KindReport is how one kind went for one person in one round.
+type KindReport struct {
+	Name   string `json:"name"`
+	At     int64  `json:"at"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+	Items  int    `json:"items"`
+}
+
+func (l *Liaison) post(ctx context.Context, path string, body any) (*http.Response, error) {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(l.URL, "/")+path, bytes.NewReader(encoded))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+l.Key)
+	req.Header.Set("Content-Type", "application/json")
+	client := l.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	return client.Do(req)
+}
+
+// Credential asks for the person's credential.
+func (l *Liaison) Credential(ctx context.Context, person string) (Credential, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
+	defer cancel()
+	resp, err := l.post(ctx, "/api/v1/internal/credential", map[string]string{"person": person, "connection": l.Connection})
+	if err != nil {
+		return Credential{}, fmt.Errorf("the liaison could not be asked: %w", err)
+	}
+	defer drain(resp)
+	if resp.StatusCode == http.StatusConflict {
+		return Credential{}, ErrNotConnected
+	}
+	if resp.StatusCode != http.StatusOK {
+		return Credential{}, fmt.Errorf("the liaison answered %d", resp.StatusCode)
+	}
+	var answer struct {
+		Credential string   `json:"credential"`
+		ExpiresAt  int64    `json:"expires_at"`
+		Scopes     []string `json:"scopes"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&answer); err != nil || answer.Credential == "" {
+		return Credential{}, errors.New("the liaison answered with no credential")
+	}
+	c := Credential{Token: answer.Credential}
+	if answer.ExpiresAt > 0 {
+		c.Expires = time.Unix(answer.ExpiresAt, 0)
+	}
+	// One scope a value, or several in one separated by spaces as a sign-in
+	// answers them: both are taken.
+	for _, s := range answer.Scopes {
+		c.Scopes = append(c.Scopes, strings.Fields(s)...)
+	}
+	return c, nil
+}
+
+// Report tells the liaison how the person's round went.
+func (l *Liaison) Report(ctx context.Context, person string, kinds []KindReport) error {
+	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
+	defer cancel()
+	resp, err := l.post(ctx, "/api/v1/internal/report", map[string]any{
+		"person": person, "connection": l.Connection, "kinds": kinds,
+	})
+	if err != nil {
+		return err
+	}
+	defer drain(resp)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("the liaison answered %d", resp.StatusCode)
+	}
+	return nil
+}
