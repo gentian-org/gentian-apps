@@ -45,12 +45,22 @@ tools:
     tag: "0.1.0"
     pullPolicy: IfNotPresent
   port: 8765
+  # Reading pages. On, the tool server also returns the text of a public page,
+  # to the agents by a second tool, read-page, and to the tenant's apps at
+  # /pages on its port; the apps then search at /search on its port instead of
+  # asking SearXNG themselves. It opens only an address a search made through
+  # it returned a while before, so every caller that reads pages searches
+  # here. The pod then needs a way out to public addresses on 443, which
+  # passes no gateway: the tool server holds itself to https, to public IPv4
+  # addresses, and to text.
+  pages:
+    enabled: false
   resources:
     requests:
       cpu: "5m"
       memory: "16Mi"
     limits:
-      memory: "64Mi"
+      memory: "192Mi"
   # The image runs as a user of its own, not SearXNG's.
   securityContext:
     allowPrivilegeEscalation: false

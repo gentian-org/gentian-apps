@@ -84,6 +84,10 @@ spec:
               value: ":{{ .Values.tools.port }}"
             - name: SEARCH_URL
               value: "http://127.0.0.1:{{ .Values.port }}/search"
+            {{- if .Values.tools.pages.enabled }}
+            - name: PAGES
+              value: "on"
+            {{- end }}
           ports:
             - name: mcp
               containerPort: {{ .Values.tools.port }}

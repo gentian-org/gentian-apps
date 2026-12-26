@@ -12,6 +12,10 @@
 // What leaves the pod is SearXNG's business: this server reaches SearXNG and
 // nothing else. The words of a search go to the search engines; the token a
 // call carries goes nowhere and is never logged.
+//
+// With PAGES=on it also reads a page a search returned, for the agents and
+// for the tenant's apps, and then it does reach the outside itself
+// (pages.go).
 package main
 
 import (
@@ -99,6 +103,8 @@ type hit struct {
 type server struct {
 	searchURL string
 	client    *http.Client
+	// pages is set where the server also reads pages (pages.go).
+	pages *pages
 }
 
 func main() {
@@ -110,6 +116,12 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	mux.HandleFunc("/mcp", s.mcp)
+	if env("PAGES", "off") == "on" {
+		s.pages = newPages()
+		mux.HandleFunc("/search", s.appSearch)
+		mux.HandleFunc("/pages", s.pages.load)
+		log.Printf("search-bridge reads pages a search returned")
+	}
 	srv := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("search-bridge listening on %s, asking %s", listen, s.searchURL)
 	log.Fatal(srv.ListenAndServe())
@@ -149,7 +161,7 @@ func (s *server) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		res.Result = map[string]any{}
 	case "tools/list":
-		res.Result = map[string]any{"tools": []any{tool}}
+		res.Result = map[string]any{"tools": s.tools()}
 	case "tools/call":
 		// A call is made for a person, by the component that checks it. One
 		// without a credential did not come that way.
@@ -162,6 +174,22 @@ func (s *server) mcp(w http.ResponseWriter, r *http.Request) {
 		res.Error = &rpcError{Code: -32601, Message: "no method " + req.Method}
 	}
 	write(w, res)
+}
+
+// tools are the tools offered: the search, and where pages are read the
+// reading of one, with the search saying so.
+func (s *server) tools() []any {
+	if s.pages == nil {
+		return []any{tool}
+	}
+	search := map[string]any{}
+	for k, v := range tool {
+		search[k] = v
+	}
+	search["description"] = strings.Replace(tool["description"].(string),
+		"It returns excerpts only; it does not open the pages.",
+		"It returns excerpts only; read-page reads a page it returned.", 1)
+	return []any{search, readPage}
 }
 
 func write(w http.ResponseWriter, res response) {
@@ -180,6 +208,9 @@ func (s *server) call(ctx context.Context, params json.RawMessage) (any, *rpcErr
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &rpcError{Code: -32602, Message: "params name a tool and its arguments"}
 	}
+	if p.Name == readTool && s.pages != nil {
+		return s.pages.callRead(ctx, p.Arguments), nil
+	}
 	if p.Name != toolName {
 		return nil, &rpcError{Code: -32602, Message: "no tool " + p.Name}
 	}
@@ -191,6 +222,11 @@ func (s *server) call(ctx context.Context, params json.RawMessage) (any, *rpcErr
 	if err != nil {
 		log.Printf("search failed: %v", err)
 		return failed("The search could not be made: " + err.Error()), nil
+	}
+	if s.pages != nil {
+		for _, h := range hits {
+			s.pages.seen.add(h.URL)
+		}
 	}
 	return map[string]any{
 		"content":           []any{map[string]any{"type": "text", "text": text(args.Query, hits)}},
