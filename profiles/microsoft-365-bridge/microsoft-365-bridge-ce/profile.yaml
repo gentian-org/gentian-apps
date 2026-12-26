@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ComponentProfile — Microsoft 365 Bridge (OneDrive, Outlook calendars and contacts into the tenant's home)
+#
+# Source: charts/home-bridge and images/home-bridge of this repository: one
+#   image with a driver per service, told here which one it is.
+#
+# A bridge to the home. Nobody opens it, and it has no route and no tile. It
+# copies what a person keeps at Microsoft 365 into the tenant's home, as that
+# person, while they are away:
+#
+#   files      the person's OneDrive → the tenant's files (file-store), in the folder
+#              "OneDrive" of the person's home
+#   calendars  the person's Outlook calendars → the tenant's calendars (calendar-store)
+#   contacts   the person's Outlook contacts → the tenant's contacts (contacts-store)
+#
+# Each is a way of its own, and the tenant's perimeter approver switches each
+# on by itself. Approving a way is also what gives the bridge the home of
+# that kind; a way that is not approved copies nothing.
+#
+# One way only: the scopes below read at Microsoft 365 and nothing else, so the
+# bridge cannot change anything there. What a person changes in the copy
+# here stays here; a file changed on both sides is kept beside the new one.
+#
+# ── What a person does ──────────────────────────────────────────────────────
+# Each person connects their own account in the desktop, under Account →
+# Connections, and signs in at Microsoft 365 there. Nobody is connected by the
+# install or by an approval. Disconnecting there ends it; what was copied
+# stays in the home.
+#
+# ── What the tenant's administrator sets ────────────────────────────────────
+# A client registered at Microsoft 365 for this workspace (an app registration in Microsoft Entra, platform "Web"), with
+# the redirect address https://liaison.<tenant's domain>/connections/callback
+# and the rights listed under the ways' scopes. Its id and secret are the
+# supplied credential below, set in the Admin Console under Credentials. The
+# bridge's pods are never handed them, nor a person's lasting credential:
+# both stay with the liaison, which hands the bridge a short one per round.
+#
+# ── What leaves the cluster ─────────────────────────────────────────────────
+# Requests to Microsoft 365 for the people who connected, with their credential.
+# Nothing of the tenant's is sent there.
+# Microsoft Graph answers a file's content with a redirect to the host that
+# keeps it, which differs per Microsoft tenant (<name>-my.sharepoint.com for
+# work accounts). The second egress request is for those hosts, named by the
+# approver; until it is answered the bridge waits.
+#
+# Secret inventory:
+#   Supplied (1), secrets.supplied:
+#     microsoft → client_id, client_secret: the client people sign in as
+#   Platform: the database's credentials, the bridge's client in the realm
+#     and its signing key (vouching), the key it asks the registrar and the
+#     liaison with (rights-check-<install>).
+apiVersion: gentianos.io/v1alpha1
+kind: ComponentProfile
+metadata:
+  name: microsoft-365-bridge-ce
+  labels:
+    gentianos.io/profile-name: microsoft-365-bridge-ce
+    gentianos.io/profile-family: microsoft-365-bridge
+    gentianos.io/profile-edition: ce
+  annotations:
+    gentianos.io/upstream-none: "The bridge is built in this repository (images/home-bridge); there is no upstream release to follow."
+spec:
+  classes:
+    - bridge
+  trustTier: certified
+  version: "0.1.0-dev"
+  launch: none
+
+  # The liaison keeps each person's sign-in at Microsoft 365.
+  comesWith:
+    - liaison
+
+  package:
+    chart:
+      repository: "oci://ghcr.io/gentian-org/charts"
+      name: home-bridge
+      # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
+      version: "0.1.0-develop.64f94a6"
+
+    valueMapping:
+      database:
+        secretNameKey: database.existingSecret
+      platform:
+        tenantKey: tenantId
+
+    extraValues:
+      fullnameOverride: "microsoft-365-bridge-ce"
+      driver: microsoft
+      profile: microsoft-365-bridge-ce
+      # The connection at the liaison is named as the install.
+      connection: microsoft-365-bridge-ce
+      image:
+        repository: ghcr.io/gentian-org/home-bridge
+        tag: develop-64f94a6
+      # The platform's Secrets for this profile and install.
+      vouching:
+        secretName: vouching-microsoft-365-bridge-ce
+        keySecretName: vouching-key-microsoft-365-bridge-ce
+      componentKey:
+        secretName: rights-check-microsoft-365-bridge-ce
+
+  requires:
+    # The oldest platform version line this build runs on (docs/profile-bundles.md).
+    platform: ">=0.5"
+    services:
+      # What was copied and how far each person's account was read.
+      database:
+        engine: postgresql
+      # A person's token for the home, while the person is away: with keys
+      # alone, and only for people who connected. The liaison is where a
+      # person agrees.
+      vouching:
+        keys: {}
+        consent: liaison
+    privileges:
+      egress:
+        - name: microsoft-graph
+          hosts:
+            - graph.microsoft.com
+          reason: "Reads the files, calendars and contacts of the people who connected their Microsoft account, as each of them."
+        - name: onedrive-content
+          hostsAtApproval: true
+          reason: "Downloads the content of OneDrive files from the hosts Microsoft keeps them at for your organization, for example <name>-my.sharepoint.com. Name the hosts of the Microsoft tenants your people sign in to."
+
+  secrets:
+    supplied:
+      - name: microsoft
+        displayName: "Microsoft Entra app registration"
+        description: "The app registration people sign in as at Microsoft: its Application (client) ID and a client secret. Register it in Microsoft Entra with the redirect address https://liaison.<your workspace's domain>/connections/callback and the delegated Microsoft Graph permissions offline_access, Files.Read, Calendars.Read and Contacts.Read."
+        fields:
+          - key: client_id
+            valuePath: id
+            public: true
+          - key: client_secret
+            valuePath: secret
+            format: password
+
+  bridge:
+    homes:
+      - {contract: file-store, endpointKey: homes.files.url, scopeKey: homes.files.scope}
+      - {contract: calendar-store, endpointKey: homes.calendars.url, scopeKey: homes.calendars.scope}
+      - {contract: contacts-store, endpointKey: homes.contacts.url, scopeKey: homes.contacts.scope}
+    ways:
+      - name: files
+        caller: outside
+        callee: home
+        protocol: webdav
+        speaksAs: person
+        signIn:
+          oauth:
+            issuer: https://login.microsoftonline.com/common/v2.0
+            scopes: [offline_access, Files.Read]
+            client: microsoft
+
+      - name: calendars
+        caller: outside
+        callee: home
+        protocol: caldav
+        speaksAs: person
+        signIn:
+          oauth:
+            issuer: https://login.microsoftonline.com/common/v2.0
+            scopes: [offline_access, Calendars.Read]
+            client: microsoft
+
+      - name: contacts
+        caller: outside
+        callee: home
+        protocol: carddav
+        speaksAs: person
+        signIn:
+          oauth:
+            issuer: https://login.microsoftonline.com/common/v2.0
+            scopes: [offline_access, Contacts.Read]
+            client: microsoft
+
+  # Not characterized against the customization ladder.
+  customization:
+    grade: unknown
+    supportedRungs: [L0, L4]
