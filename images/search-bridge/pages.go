@@ -81,11 +81,18 @@ var readPage = map[string]any{
 // seen remembers the addresses searches returned.
 type seen struct {
 	mu    sync.Mutex
-	until map[string]time.Time
+	known map[string]remembered
 	now   func() time.Time
 }
 
-func newSeen() *seen { return &seen{until: map[string]time.Time{}, now: time.Now} }
+// remembered is an address as a search returned it, and until when it may
+// be read.
+type remembered struct {
+	address string
+	until   time.Time
+}
+
+func newSeen() *seen { return &seen{known: map[string]remembered{}, now: time.Now} }
 
 // add remembers an address a search returned. One that could not be read
 // anyway is left out.
@@ -97,26 +104,41 @@ func (m *seen) add(raw string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
-	if len(m.until) >= seenMax {
-		for k, t := range m.until {
-			if !t.After(now) {
-				delete(m.until, k)
+	if len(m.known) >= seenMax {
+		for k, r := range m.known {
+			if !r.until.After(now) {
+				delete(m.known, k)
 			}
 		}
 		// Still full of addresses that count: the memory starts over
 		// rather than grow.
-		if len(m.until) >= seenMax {
-			m.until = map[string]time.Time{}
+		if len(m.known) >= seenMax {
+			m.known = map[string]remembered{}
 		}
 	}
-	m.until[key] = now.Add(seenFor)
+	m.known[key] = remembered{address: key, until: now.Add(seenFor)}
 }
 
-func (m *seen) has(key string) bool {
+// find is the address a search returned that asked names, if one did and it
+// still counts. What is fetched is that address, as the search gave it, and
+// never what was asked for.
+func (m *seen) find(asked string) (string, bool) {
+	key, err := pageKey(asked)
+	if err != nil {
+		return "", false
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	t, ok := m.until[key]
-	return ok && t.After(m.now())
+	r, ok := m.known[key]
+	if !ok || !r.until.After(m.now()) {
+		return "", false
+	}
+	return r.address, true
+}
+
+func (m *seen) has(asked string) bool {
+	_, ok := m.find(asked)
+	return ok
 }
 
 // pageKey is an address as it is remembered and fetched: https, the host in
@@ -254,11 +276,11 @@ type page struct {
 // the model that asked: each says what happened and whether asking again
 // helps.
 func (p *pages) read(ctx context.Context, raw string) (page, error) {
-	key, err := pageKey(raw)
-	if err != nil {
+	if _, err := pageKey(raw); err != nil {
 		return page{}, fmt.Errorf("This address is not read: %v. Do not ask for it again.", err)
 	}
-	if !p.seen.has(key) {
+	key, ok := p.seen.find(raw)
+	if !ok {
 		return page{}, errors.New("This address did not come from a web search made here, so it is not read. " +
 			"Only a page that a search returned a while before can be read: search for it, then read an address from the results. " +
 			"Asking for this address again does not change that.")
