@@ -27,9 +27,16 @@
 # it the bridge waits. The hosts and the chart's `engines` belong together: an
 # engine whose host is not here gives no results.
 #
+# With a key for the Brave Search API, which the tenant's administrator may
+# give it, Brave is asked through that API and its web page is no longer
+# read. A search then reaches Brave under the tenant's key, which says whose
+# account it is; who in the tenant asked is still not sent.
+#
 # Secret inventory:
 #   Generated (1), secrets.generated:
 #     secret_key → secret: what SearXNG signs with; it does not start without
+#   Supplied (1, optional), secrets.supplied:
+#     brave-search → api_key: the tenant's key for the Brave Search API
 apiVersion: gentianos.io/v1alpha1
 kind: ComponentProfile
 metadata:
@@ -44,7 +51,7 @@ spec:
   classes:
     - bridge
   trustTier: certified
-  version: "0.2.1-dev"
+  version: "0.3.0-dev"
   launch: none
   package:
     # Requests per tenant size, merged over extraValues: small is what the
@@ -65,7 +72,7 @@ spec:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: searxng
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.2.1-develop.662d617"
+      version: "0.3.0-develop.aaf2dc0"
 
     extraValues:
       fullnameOverride: "search-bridge-ce"
@@ -87,7 +94,8 @@ spec:
             - html.duckduckgo.com
             - search.brave.com
             - search.yahoo.com
-          reason: "Sends the words an app or an agent searches for to DuckDuckGo, Brave Search and Yahoo and brings back their results. Who asked is not sent."
+            - api.search.brave.com
+          reason: "Sends the words an app or an agent searches for to DuckDuckGo, Brave Search and Yahoo and brings back their results. Who asked is not sent. Brave is asked at its API, under the workspace's key, once an administrator has entered one."
 
   # The contract of the way from the apps, and nothing else.
   provides:
@@ -122,6 +130,15 @@ spec:
     generated:
       - name: secret_key
         valuePath: "secret"
+    supplied:
+      - name: brave-search
+        displayName: "Brave Search API key"
+        description: "Optional. A key for the Brave Search API, from the API dashboard of Brave Search (api-dashboard.search.brave.com). Without one the bridge reads the search engines' web pages, which answer only a few searches in a row. With one, Brave is asked through its API under this key, and the searches count against the key's plan."
+        optional: true
+        fields:
+          - key: api_key
+            valuePath: braveApiKey
+            format: token
 
   # Not characterized against the customization ladder.
   customization:
