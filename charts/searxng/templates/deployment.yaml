@@ -18,7 +18,7 @@ spec:
         {{- end }}
       annotations:
         # Both are read at start, so a changed value takes a new pod.
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/settings: {{ include (print $.Template.BasePath "/settings.yaml") . | sha256sum }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -98,7 +98,7 @@ spec:
         {{- end }}
       volumes:
         - name: config
-          configMap:
-            name: {{ include "searxng.fullname" . }}-config
+          secret:
+            secretName: {{ include "searxng.fullname" . }}-settings
         - {name: cache, emptyDir: {}}
         - {name: tmp, emptyDir: {}}

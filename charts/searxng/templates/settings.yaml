@@ -1,0 +1,55 @@
+{{- /*
+The engines asked: the chart's list, with Brave asked through its API where
+the installation has a key for it, and through its web page where it has none.
+*/ -}}
+{{- $engines := list -}}
+{{- range (required "engines names at least one search engine" .Values.engines) -}}
+{{- if and $.Values.braveApiKey (eq . "brave") -}}
+{{- $engines = append $engines "braveapi" -}}
+{{- else -}}
+{{- $engines = append $engines . -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.braveApiKey (not (has "braveapi" $engines)) -}}
+{{- $engines = append $engines "braveapi" -}}
+{{- end -}}
+# SearXNG's settings. A Secret, since they hold the key of a search API where
+# the installation has one.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "searxng.fullname" . }}-settings
+  labels:
+    app.kubernetes.io/name: {{ include "searxng.name" . }}
+type: Opaque
+stringData:
+  settings.yml: |
+    use_default_settings:
+      engines:
+        keep_only: {{ $engines | toJson }}
+    general:
+      instance_name: Web search
+    search:
+      # What an app reads. No page is served to a browser.
+      formats: [json]
+      autocomplete: ""
+    server:
+      # The limiter tells people from robots at a public address, and wants a
+      # cache for it. Only the tenant's apps reach this one.
+      limiter: false
+      public_instance: false
+      image_proxy: false
+    outgoing:
+      request_timeout: {{ .Values.requestTimeout }}
+    # None: they answer a person at the search page. One of them fetches rules
+    # from another host at start, even when it is off.
+    plugins: {}
+    engines:
+      # Some engines are off in upstream's defaults.
+      {{- range $engines }}
+      {{- if eq . "braveapi" }}
+      - {name: "braveapi", api_key: {{ $.Values.braveApiKey | quote }}, disabled: false, inactive: false}
+      {{- else }}
+      - {name: {{ . | quote }}, disabled: false, inactive: false}
+      {{- end }}
+      {{- end }}
