@@ -2,5 +2,5 @@ apiVersion: v2
 name: searxng
 description: SearXNG (web search for a tenant's apps and agents) for Gentian OS tenants
 type: application
-version: 0.2.0
+version: 0.2.1
 appVersion: "2026.12.22-3d7dbb6a3"

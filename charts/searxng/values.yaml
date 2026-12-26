@@ -22,9 +22,9 @@ secret: ""
 # its own, and an engine whose host the installation may not reach gives no
 # results:
 #   duckduckgo  html.duckduckgo.com
-#   mojeek      www.mojeek.com
+#   yahoo       search.yahoo.com, for a search that names no region
 #   brave       search.brave.com
-engines: [duckduckgo, mojeek, brave]
+engines: [duckduckgo, brave, yahoo]
 
 # Seconds an engine may take. One that takes longer is left out of the answer.
 requestTimeout: 6
