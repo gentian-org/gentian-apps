@@ -203,6 +203,14 @@ func (h *fakeHome) serve(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(`</d:multistatus>`)
 		w.WriteHeader(http.StatusMultiStatus)
 		_, _ = io.WriteString(w, b.String())
+	case http.MethodGet:
+		n := h.nodes[p]
+		if n == nil || n.dir {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("ETag", `"`+n.etag+`"`)
+		_, _ = w.Write(n.data)
 	case "MKCOL", "MKCALENDAR":
 		if h.nodes[p] != nil {
 			w.WriteHeader(http.StatusMethodNotAllowed)

@@ -25,6 +25,12 @@ import (
 //     copy is still the one the bridge wrote; otherwise the copy stays and
 //     the bridge lets go of it.
 //
+// Where files go both ways, the folder is then read and what somebody did in
+// it is written to the service (files_outward.go). The outside service's
+// side is always brought first, so that where both sides changed a file the
+// service's version is at its path and the home's version beside it, under
+// the name that says so, before anything is sent.
+//
 // Nothing is ever written outside the folder: every path is the folder and
 // then names made safe (safeName).
 
@@ -69,7 +75,7 @@ func (m *mirror) fail(what string, id string, err error) {
 }
 
 // syncFiles brings a person's files.
-func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav *DAV) (*result, error) {
+func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav *DAV, both bool) (*result, error) {
 	folder := safeFolder(e.FilesFolder)
 	if folder == "" {
 		folder = safeFolder(e.Driver.FilesFolder())
@@ -84,8 +90,24 @@ func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav 
 		want: map[string]string{}, taken: map[string]string{}, state: map[string]int{},
 		made: map[string]bool{}, res: &result{},
 	}
+	// Both ways, a folder that is gone from the home is not a wish to have
+	// everything in it removed at the service: the mirror starts over, and
+	// the folder is filled anew.
+	anew := false
+	if both {
+		st, err := dav.stat(ctx, m.url(folder))
+		if err != nil {
+			return nil, fmt.Errorf("the folder for the files: %w", err)
+		}
+		anew = !st.Exists
+	}
 	if err := m.mkdirs(folder); err != nil {
 		return nil, fmt.Errorf("the folder for the files: %w", err)
+	}
+	if anew {
+		if err := m.forget(); err != nil {
+			return nil, err
+		}
 	}
 	cursor, err := e.Store.Cursor(ctx, person, Files, "")
 	if err != nil {
@@ -165,6 +187,9 @@ func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav 
 		}
 		m.fetch(id)
 	}
+	if both {
+		m.outward()
+	}
 
 	// The reading is done with only when all of it was brought: otherwise
 	// the next round reads from the same place again, and what was brought
@@ -180,6 +205,21 @@ func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav 
 		}
 	}
 	return m.res, nil
+}
+
+// forget drops what was kept about the person's files, so that the next
+// reading of the drive is of all of it.
+func (m *mirror) forget() error {
+	stored, err := m.e.Store.Pairs(m.ctx, m.person, Files)
+	if err != nil {
+		return err
+	}
+	for _, p := range stored {
+		if err := m.e.Store.Remove(m.ctx, p); err != nil {
+			return err
+		}
+	}
+	return m.e.Store.SetCursor(m.ctx, m.person, Files, "", "")
 }
 
 // spread marks what is inside a folder that is gone as gone too: a service
@@ -603,7 +643,7 @@ func (m *mirror) fetch(id string) {
 
 // keep records that the home's copy and the item agree.
 func (m *mirror) keep(it FileItem, dest, etag string) {
-	p := &Pair{Person: m.person, Kind: Files, ID: it.ID, Stamp: it.Stamp, Href: dest, ETag: etag, Name: it.Name, Parent: it.Parent}
+	p := &Pair{Person: m.person, Kind: Files, ID: it.ID, Stamp: it.Stamp, Href: dest, ETag: etag, Name: it.Name, Parent: it.Parent, OneWay: it.Export != ""}
 	m.pairs[it.ID] = p
 	m.held[dest] = it.ID
 	if err := m.e.Store.Save(m.ctx, *p); err != nil {

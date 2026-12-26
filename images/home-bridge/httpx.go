@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -158,6 +159,91 @@ func (a *api) getJSON(ctx context.Context, target, token string, header http.Hea
 		return fmt.Errorf("the answer of %s was not read: %w", resp.Request.URL.Host, err)
 	}
 	return nil
+}
+
+// send makes a request with a short body, which is sent again after a 429
+// or 503, and returns the answer whatever its status. The caller closes the
+// body and bounds the context.
+func (a *api) send(ctx context.Context, method, target, token string, header http.Header, body []byte) (*http.Response, error) {
+	for try := 1; ; try++ {
+		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range header {
+			req.Header[k] = v
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := a.HTTP.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) || try == maxTries {
+			return resp, nil
+		}
+		wait := retryAfter(resp)
+		drain(resp)
+		if err := a.sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// sendJSON writes a document (in; nil sends no body) and reads the answer
+// into out where one is wanted. An answer outside the 200s is an error.
+func (a *api) sendJSON(ctx context.Context, method, target, token string, header http.Header, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, apiTimeout+maxWait*(maxTries-1))
+	defer cancel()
+	var body []byte
+	h := http.Header{}
+	for k, v := range header {
+		h[k] = v
+	}
+	if in != nil {
+		encoded, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = encoded
+		h.Set("Content-Type", "application/json")
+	}
+	resp, err := a.send(ctx, method, target, token, h, body)
+	if err != nil {
+		return err
+	}
+	defer drain(resp)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return answered(resp)
+	}
+	if out == nil || resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDocument)).Decode(out); err != nil {
+		return fmt.Errorf("the answer of %s was not read: %w", resp.Request.URL.Host, err)
+	}
+	return nil
+}
+
+// upload sends content as it comes, once: a stream cannot be sent again.
+// The caller closes the answer's body and bounds the context.
+func (a *api) upload(ctx context.Context, method, target, token string, header http.Header, body io.Reader, length int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return nil, err
+	}
+	req.ContentLength = length
+	if length == 0 {
+		req.Body = http.NoBody
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return a.HTTP.Do(req)
 }
 
 // answered is an answer as an error, with the start of what it said.

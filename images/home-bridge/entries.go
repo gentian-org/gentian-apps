@@ -15,13 +15,22 @@ import (
 // written again, one gone there is removed while the home's copy is still
 // the one the bridge wrote. The person's own calendars and address books are
 // never touched.
+//
+// Where a kind goes both ways, what somebody made, changed or removed in
+// one of these collections is written to the outside service as well
+// (entries_outward.go). An entry both sides changed is kept twice: the
+// outside service's version stays the paired entry, and the home's version
+// becomes an entry of its own beside it.
 
 // entry is an event or a contact, ready for the home.
 type entry struct {
 	id      string
 	stamp   string
 	deleted bool
-	body    []byte
+	// oneWay marks an entry that is never written back: an event with
+	// attendees, or one somebody else organizes.
+	oneWay bool
+	body   []byte
 }
 
 // collection is one calendar or address book of the bridge's at the home.
@@ -31,10 +40,14 @@ type collection struct {
 	person string
 	kind   Kind
 	dav    *DAV
+	acc    *access
 	name   string // its name under the home set
 	target string // its address, ending in a slash
 	pairs  map[string]*Pair
 	res    *result
+	// held are the entries a round does not write into the home: ones whose
+	// version at the home could not be kept beside them first.
+	held map[string]bool
 }
 
 func (c *collection) contentType() string {
@@ -69,7 +82,7 @@ func (c *collection) sync(entries []entry, full bool) {
 			continue
 		}
 		seen[en.id] = true
-		if p != nil && en.stamp != "" && p.Stamp == en.stamp {
+		if (p != nil && en.stamp != "" && p.Stamp == en.stamp) || c.held[en.id] {
 			continue
 		}
 		// The entry's name at the home is a hash of its id: ids of the
@@ -101,7 +114,10 @@ func (c *collection) sync(entries []entry, full bool) {
 				etag = st.ETag
 			}
 		}
-		np := &Pair{Person: c.person, Kind: c.kind, Collection: c.name, ID: en.id, Stamp: en.stamp, Href: href, ETag: etag}
+		np := &Pair{Person: c.person, Kind: c.kind, Collection: c.name, ID: en.id, Stamp: en.stamp, Href: href, ETag: etag, OneWay: en.oneWay}
+		if p != nil {
+			np.Name = p.Name
+		}
 		if err := c.e.Store.Save(c.ctx, *np); err != nil {
 			c.fail("a pair was not kept", en.id, err)
 			continue
@@ -200,8 +216,17 @@ func (e *Engine) collections(ctx context.Context, person string, kind Kind) (map
 // uid is an entry's UID at the home: the same for the same item, always.
 func (e *Engine) uid(id string) string { return id + "@" + e.Driver.Name() + ".bridge" }
 
+// uid is the UID an item is written into the collection with: the one the
+// home gave the entry where the home made it, else the bridge's own.
+func (c *collection) uid(id string) string {
+	if p := c.pairs[id]; p != nil && p.Name != "" {
+		return p.Name
+	}
+	return c.e.uid(id)
+}
+
 // syncCalendars brings a person's calendars.
-func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, dav *DAV) (*result, error) {
+func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, dav *DAV, both bool) (*result, error) {
 	homeSet, err := dav.homeSet(ctx, Calendars)
 	if err != nil {
 		return nil, err
@@ -226,7 +251,7 @@ func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, 
 		}
 		name := e.Driver.Prefix() + "-" + short(cal.ID, 12)
 		current[name] = true
-		c := &collection{e: e, ctx: ctx, person: person, kind: Calendars, dav: dav, name: name, target: homeSet + name + "/", pairs: byCollection[name], res: res}
+		c := &collection{e: e, ctx: ctx, person: person, kind: Calendars, dav: dav, acc: acc, name: name, target: homeSet + name + "/", pairs: byCollection[name], res: res}
 		if c.pairs == nil {
 			c.pairs = map[string]*Pair{}
 		}
@@ -253,12 +278,13 @@ func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, 
 		for _, ev := range listing.Events {
 			en := entry{id: ev.ID, stamp: ev.Stamp, deleted: ev.Deleted}
 			if !ev.Deleted {
-				en.body = encodeEvent(ev, e.uid(ev.ID), e.now())
+				en.oneWay = ev.readOnly()
+				en.body = encodeEvent(ev, c.uid(ev.ID), e.now())
 			}
 			entries = append(entries, en)
 		}
 		before := res.failed
-		c.sync(entries, listing.Full)
+		c.round(entries, listing.Full, both, e.eventsOut(ctx, cal))
 		if res.failed == before {
 			if err := e.Store.SetCursor(ctx, person, Calendars, name, listing.Cursor); err != nil {
 				c.fail("a cursor was not kept", cal.ID, err)
@@ -270,14 +296,14 @@ func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, 
 		if current[name] {
 			continue
 		}
-		c := &collection{e: e, ctx: ctx, person: person, kind: Calendars, dav: dav, name: name, target: homeSet + name + "/", pairs: pairs, res: res}
+		c := &collection{e: e, ctx: ctx, person: person, kind: Calendars, dav: dav, acc: acc, name: name, target: homeSet + name + "/", pairs: pairs, res: res}
 		c.retire()
 	}
 	return res, nil
 }
 
 // syncContacts brings a person's contacts.
-func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, dav *DAV) (*result, error) {
+func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, dav *DAV, both bool) (*result, error) {
 	homeSet, err := dav.homeSet(ctx, Contacts)
 	if err != nil {
 		return nil, err
@@ -288,7 +314,7 @@ func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, d
 	}
 	res := &result{}
 	name := e.Driver.Prefix() + "-contacts"
-	c := &collection{e: e, ctx: ctx, person: person, kind: Contacts, dav: dav, name: name, target: homeSet + name + "/", pairs: byCollection[name], res: res}
+	c := &collection{e: e, ctx: ctx, person: person, kind: Contacts, dav: dav, acc: acc, name: name, target: homeSet + name + "/", pairs: byCollection[name], res: res}
 	if c.pairs == nil {
 		c.pairs = map[string]*Pair{}
 	}
@@ -308,11 +334,11 @@ func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, d
 	for _, ct := range listing.Contacts {
 		en := entry{id: ct.ID, stamp: ct.Stamp, deleted: ct.Deleted}
 		if !ct.Deleted {
-			en.body = encodeContact(ct, e.uid(ct.ID))
+			en.body = encodeContact(ct, c.uid(ct.ID))
 		}
 		entries = append(entries, en)
 	}
-	c.sync(entries, listing.Full)
+	c.round(entries, listing.Full, both, e.contactsOut(ctx))
 	if res.failed == 0 {
 		if err := e.Store.SetCursor(ctx, person, Contacts, name, listing.Cursor); err != nil {
 			return res, err

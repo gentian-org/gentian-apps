@@ -14,10 +14,15 @@ import (
 
 // The engine goes round: for every person linked to the bridge it asks the
 // liaison for their credential at the outside service, brings each kind that
-// is on and granted into the home, and tells the liaison how it went. It
-// works one way, from the outside service into the home: the home's copies
-// are a mirror, and what somebody changes in the mirror is set aside or left
-// alone, never taken back out.
+// is on and granted into the home, and tells the liaison how it went.
+//
+// A kind goes one way or both ways. One way, the home's copies are a mirror
+// of the outside service: what somebody changes in the mirror is set aside
+// or left alone, never taken back out. Both ways, what somebody makes,
+// changes or removes in the mirror is written to the outside service too. A
+// kind goes both ways for a person where the workspace set it so (the
+// liaison says which kinds) and the person granted writing at the outside
+// service; without that grant it goes one way, and the person is told.
 
 // Engine is the bridge at work.
 type Engine struct {
@@ -62,6 +67,11 @@ type result struct {
 	tooLarge    int // files over the limit, left out
 	unavailable int // files the outside service does not give out
 	failed      int // items that were not brought this round
+	// What was changed in the home and is not written back, in a kind that
+	// goes both ways:
+	readOnly  int // events with attendees or of somebody else's making
+	converted int // copies of documents the outside service converts
+	unsent    int // entries of a form the outside service does not take
 }
 
 // access is a person's credential at the outside service, asked for again
@@ -133,6 +143,13 @@ func (e *Engine) person(ctx context.Context, person string) {
 			continue
 		}
 		report := KindReport{Name: string(kind)}
+		// Both ways needs the workspace's setting and the person's grant.
+		both, oneWayNote := false, ""
+		if cred.both(kind) {
+			if both = e.Driver.GrantedWrite(kind, cred.Scopes); !both {
+				oneWayNote = fmt.Sprintf("Sign in to %s again and allow changes to your %s; until then, what you change here is not written back.", e.Driver.Label(), kind)
+			}
+		}
 		if !e.Driver.Granted(kind, cred.Scopes) {
 			report.Detail = fmt.Sprintf("Sign in to %s again and allow access to your %s.", e.Driver.Label(), kind)
 		} else {
@@ -146,16 +163,19 @@ func (e *Engine) person(ctx context.Context, person string) {
 			var res *result
 			switch kind {
 			case Files:
-				res, err = e.syncFiles(ctx, person, acc, dav)
+				res, err = e.syncFiles(ctx, person, acc, dav, both)
 			case Calendars:
-				res, err = e.syncCalendars(ctx, person, acc, dav)
+				res, err = e.syncCalendars(ctx, person, acc, dav, both)
 			case Contacts:
-				res, err = e.syncContacts(ctx, person, acc, dav)
+				res, err = e.syncContacts(ctx, person, acc, dav, both)
 			}
 			if res != nil {
 				report.Items = res.items
 			}
 			report.OK, report.Detail = e.verdict(kind, res, err)
+			if oneWayNote != "" {
+				report.Detail = strings.TrimSpace(report.Detail + " " + oneWayNote)
+			}
 			if err != nil {
 				e.Log.Warn("a kind was not brought", "person", person, "kind", string(kind), "error", err.Error())
 			}
@@ -193,7 +213,23 @@ func (e *Engine) verdict(kind Kind, res *result, err error) (bool, string) {
 	if res.unavailable > 0 {
 		notes = append(notes, fmt.Sprintf("%s not given out by %s.", count(res.unavailable, "file", "is", "are"), e.Driver.Label()))
 	}
+	if res.converted > 0 {
+		notes = append(notes, fmt.Sprintf("%s changed here and not written back: a document %s converts on the way stays one way.", count(res.converted, "file", "was", "were"), e.Driver.Label()))
+	}
+	if res.readOnly > 0 {
+		notes = append(notes, fmt.Sprintf("%s changed here and not written back: an event with attendees stays read-only.", count(res.readOnly, "event", "was", "were")))
+	}
+	if res.unsent > 0 {
+		notes = append(notes, fmt.Sprintf("%s changed here and not written back: %s does not take %s in this form.", count(res.unsent, itemWord(kind), "was", "were"), e.Driver.Label(), pronoun(res.unsent)))
+	}
 	return true, strings.Join(notes, " ")
+}
+
+func pronoun(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 func itemWord(kind Kind) string {

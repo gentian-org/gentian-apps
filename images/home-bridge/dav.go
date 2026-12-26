@@ -24,12 +24,13 @@ import (
 )
 
 // The home's side: WebDAV, CalDAV and CardDAV, spoken as the person, with
-// the few requests a mirror needs. The service assumes little of the home's
+// the few requests the bridge needs. The service assumes little of the home's
 // paths: it asks the root who the person is (current-user-principal) and the
 // principal where their calendars and address books are (the home sets).
 // Every write names the version it replaces (If-Match) or says it makes
 // something new (If-None-Match), so a change made at the home meanwhile is
-// never written over unseen.
+// never written over unseen. Where a kind goes both ways the home is read
+// as well: what is in a folder or collection, and the content of it.
 
 var (
 	// ErrChanged is the home's answer to a write whose version is not the
@@ -320,6 +321,109 @@ func (d *DAV) children(ctx context.Context, target string) (int, error) {
 	}
 	return n, nil
 }
+
+// listed is one thing in a folder or collection of the home.
+type listed struct {
+	Name   string // its name there, unescaped
+	Folder bool
+	ETag   string
+	Size   int64 // -1 where the home names none
+}
+
+// list reads what is in a folder or collection: one level, without the
+// folder itself.
+func (d *DAV) list(ctx context.Context, target string) ([]listed, error) {
+	ms, status, err := d.propfind(ctx, target, "1", `<d:resourcetype/><d:getetag/><d:getcontentlength/>`)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, errMissing
+	}
+	if status != http.StatusMultiStatus {
+		return nil, fmt.Errorf("the home answered %d", status)
+	}
+	self := ""
+	if u, err := url.Parse(target); err == nil {
+		self = strings.TrimSuffix(u.Path, "/")
+	}
+	var out []listed
+	for _, r := range ms.Responses {
+		u, err := url.Parse(strings.TrimSpace(r.Href))
+		if err != nil {
+			return nil, fmt.Errorf("the home's listing names an address that is none: %w", err)
+		}
+		p := strings.TrimSuffix(u.Path, "/")
+		// Only what is right inside the folder counts: the folder itself
+		// is in the answer too.
+		if p == self || path.Dir(p) != self {
+			continue
+		}
+		en := listed{Name: path.Base(p), Size: -1}
+		for _, ps := range r.Propstats {
+			if !strings.Contains(ps.Status, " 200") {
+				continue
+			}
+			if ps.Prop.Collection != nil {
+				en.Folder = true
+			}
+			if ps.Prop.ETag != "" {
+				en.ETag = tag(ps.Prop.ETag)
+			}
+			if ps.Prop.Length != nil {
+				en.Size = *ps.Prop.Length
+			}
+		}
+		out = append(out, en)
+	}
+	return out, nil
+}
+
+// get opens the content of what is at an address, with its length (-1
+// where the home names none) and its version. The caller closes the body
+// and bounds the context.
+func (d *DAV) get(ctx context.Context, target string) (io.ReadCloser, int64, string, error) {
+	resp, err := d.do(ctx, http.MethodGet, target, nil, nil, 0)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		etag := resp.Header.Get("ETag")
+		if etag == "" {
+			etag = resp.Header.Get("OC-ETag")
+		}
+		return resp.Body, resp.ContentLength, tag(etag), nil
+	case http.StatusNotFound:
+		drain(resp)
+		return nil, 0, "", errMissing
+	}
+	err = answered(resp)
+	drain(resp)
+	return nil, 0, "", err
+}
+
+// getEntry reads a calendar or address book entry, with its version.
+func (d *DAV) getEntry(ctx context.Context, target string) ([]byte, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
+	defer cancel()
+	body, _, etag, err := d.get(ctx, target)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(body, maxEntry+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > maxEntry {
+		return nil, "", fmt.Errorf("an entry of the home is larger than %d bytes", maxEntry)
+	}
+	return data, etag, nil
+}
+
+// maxEntry bounds a calendar or address book entry read from the home.
+const maxEntry = 4 << 20
 
 // mkcol makes a folder. One already there is there.
 func (d *DAV) mkcol(ctx context.Context, target string) error {
