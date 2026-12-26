@@ -1,0 +1,109 @@
+nameOverride: home-bridge
+fullnameOverride: ""
+
+image:
+  # images/home-bridge in this repository: one image, two drivers.
+  repository: ghcr.io/gentian-org/home-bridge
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The outside service this installation reads: microsoft (Microsoft 365,
+# through Microsoft Graph) or google (Google Workspace). Required.
+driver: ""
+
+# The tenant's name. The platform fills it in.
+tenantId: ""
+# The bridge's profile name: what the registrar keeps the people linked to
+# it under.
+profile: ""
+# The name of the bridge's connection at the liaison (its install name),
+# which holds each person's sign-in at the outside service.
+connection: ""
+
+# The tenant's homes, one per kind: where the home answers DAV inside the
+# tenant, and the scope the bridge asks the tenant's realm a person's token
+# for it with. The platform fills both in once the tenant's administrator
+# approves the way to that home. A kind without both is switched off, and the
+# bridge runs with whatever kinds are on.
+homes:
+  files:
+    url: ""
+    scope: ""
+  calendars:
+    url: ""
+    scope: ""
+  contacts:
+    url: ""
+    scope: ""
+
+# The platform's Secrets for the bridge's client in the tenant's realm
+# (vouching-<profile>) and for the key it signs its statements about people
+# with (vouching-key-<profile>). Both are mounted into one directory as
+# files, read when a token is asked for; either may not exist yet.
+vouching:
+  secretName: ""
+  keySecretName: ""
+
+# The platform's Secret with the registrar's address and the key that opens
+# the registrar and the liaison for this installation
+# (rights-check-<install name>: REGISTRAR_URL, RIGHTS_CHECK_KEY).
+componentKey:
+  secretName: ""
+
+liaison:
+  url: "http://liaison:8000"
+
+# The bridge's database (Postgres), where it keeps what it mirrored and how
+# far it read. The platform writes the credentials into a Secret and names
+# it here (valueMapping.database.secretNameKey: database.existingSecret); the
+# address is read from that Secret's key, never from a value.
+database:
+  existingSecret: ""
+  existingSecretKey: DATABASE_URL
+  # An address as a plain value, for an installation without such a Secret.
+  # Ignored where existingSecret is set.
+  url: ""
+
+# The pause between rounds; at least 1m.
+interval: 15m
+
+# The folder in each person's home the files land in. Empty: OneDrive for
+# microsoft, Google Drive for google.
+filesFolder: ""
+
+# Files larger than this many bytes are left out, and counted in what the
+# person is told. Empty: 2 GiB. A number in quotes, so that it stays one.
+maxFileBytes: ""
+
+port: 8080
+
+resources:
+  requests:
+    cpu: "10m"
+    memory: "32Mi"
+  limits:
+    memory: "192Mi"
+
+securityContext:
+  runAsNonRoot: true
+  # The image's own user.
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+podLabels: {}
+podAnnotations: {}
+
+# Nobody opens it in a browser, and nothing calls it: it has no Service and
+# no ingress. Its one port answers the health check.
+ingress:
+  enabled: false

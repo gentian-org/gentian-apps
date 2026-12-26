@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"errors"
+)
+
+// Calendars and contacts: each calendar of the outside service is one
+// calendar of the bridge's own at the home, and the person's contacts one
+// address book. The collections are the bridge's, named so that they are
+// found again (the driver's prefix and a hash of the calendar's id), and
+// what is in them follows the outside service: an entry changed there is
+// written again, one gone there is removed while the home's copy is still
+// the one the bridge wrote. The person's own calendars and address books are
+// never touched.
+
+// entry is an event or a contact, ready for the home.
+type entry struct {
+	id      string
+	stamp   string
+	deleted bool
+	body    []byte
+}
+
+// collection is one calendar or address book of the bridge's at the home.
+type collection struct {
+	e      *Engine
+	ctx    context.Context
+	person string
+	kind   Kind
+	dav    *DAV
+	name   string // its name under the home set
+	target string // its address, ending in a slash
+	pairs  map[string]*Pair
+	res    *result
+}
+
+func (c *collection) contentType() string {
+	if c.kind == Contacts {
+		return "text/vcard; charset=utf-8"
+	}
+	return "text/calendar; charset=utf-8"
+}
+
+func (c *collection) ext() string {
+	if c.kind == Contacts {
+		return ".vcf"
+	}
+	return ".ics"
+}
+
+func (c *collection) fail(what, id string, err error) {
+	c.res.failed++
+	c.e.Log.Warn(what, "person", c.person, "kind", string(c.kind), "collection", c.name, "item", short(id, 12), "error", err.Error())
+}
+
+// sync writes what is new or changed and removes what is gone. full says
+// the entries are all there is.
+func (c *collection) sync(entries []entry, full bool) {
+	seen := map[string]bool{}
+	for _, en := range entries {
+		p := c.pairs[en.id]
+		if en.deleted {
+			if p != nil {
+				c.drop(p)
+			}
+			continue
+		}
+		seen[en.id] = true
+		if p != nil && en.stamp != "" && p.Stamp == en.stamp {
+			continue
+		}
+		// The entry's name at the home is a hash of its id: ids of the
+		// outside services are long and hold characters an address does
+		// not take well.
+		href, ifMatch := short(en.id, 32)+c.ext(), ""
+		if p != nil {
+			href, ifMatch = p.Href, p.ETag
+		}
+		target := c.target + href
+		etag, err := c.dav.putEntry(c.ctx, target, c.contentType(), en.body, ifMatch, ifMatch == "")
+		if errors.Is(err, ErrChanged) {
+			// The home's copy is another than the pair says: somebody
+			// changed or removed it there, or the pair was lost. The
+			// collection is a mirror, so it follows the outside service.
+			st, serr := c.dav.stat(c.ctx, target)
+			if serr != nil {
+				err = serr
+			} else {
+				etag, err = c.dav.putEntry(c.ctx, target, c.contentType(), en.body, st.ETag, !st.Exists)
+			}
+		}
+		if err != nil {
+			c.fail("an entry was not written", en.id, err)
+			continue
+		}
+		if etag == "" {
+			if st, err := c.dav.stat(c.ctx, target); err == nil {
+				etag = st.ETag
+			}
+		}
+		np := &Pair{Person: c.person, Kind: c.kind, Collection: c.name, ID: en.id, Stamp: en.stamp, Href: href, ETag: etag}
+		if err := c.e.Store.Save(c.ctx, *np); err != nil {
+			c.fail("a pair was not kept", en.id, err)
+			continue
+		}
+		c.pairs[en.id] = np
+	}
+	if !full {
+		return
+	}
+	for id, p := range c.pairs {
+		if !seen[id] {
+			c.drop(p)
+		}
+	}
+}
+
+// drop removes an entry that is gone at the outside service, while the
+// home's copy is still the one the bridge wrote; one changed there stays and
+// is let go of.
+func (c *collection) drop(p *Pair) {
+	err := c.dav.remove(c.ctx, c.target+p.Href, p.ETag)
+	if err != nil && !errors.Is(err, ErrChanged) {
+		c.fail("an entry that is gone was not removed", p.ID, err)
+		return
+	}
+	if err := c.e.Store.Remove(c.ctx, *p); err != nil {
+		c.fail("a pair was not dropped", p.ID, err)
+		return
+	}
+	delete(c.pairs, p.ID)
+}
+
+// open makes sure the collection is there. One the bridge has to make again
+// (somebody removed it at the home) is filled anew: what was kept about it
+// is dropped, and the reading starts over.
+func (c *collection) open(displayName string) (cursor string, err error) {
+	created, err := c.dav.ensureCollection(c.ctx, c.target, c.kind, displayName)
+	if err != nil {
+		return "", err
+	}
+	if cursor, err = c.e.Store.Cursor(c.ctx, c.person, c.kind, c.name); err != nil {
+		return "", err
+	}
+	if !created {
+		return cursor, nil
+	}
+	for id, p := range c.pairs {
+		if err := c.e.Store.Remove(c.ctx, *p); err != nil {
+			return "", err
+		}
+		delete(c.pairs, id)
+	}
+	return "", c.e.Store.SetCursor(c.ctx, c.person, c.kind, c.name, "")
+}
+
+// retire empties a collection whose calendar is gone at the outside
+// service, and removes it once nothing is left in it.
+func (c *collection) retire() {
+	before := c.res.failed
+	for _, p := range c.pairs {
+		c.drop(p)
+	}
+	if c.res.failed > before {
+		return
+	}
+	n, err := c.dav.children(c.ctx, c.target)
+	if err == nil && n == 0 {
+		err = c.dav.remove(c.ctx, c.target, "")
+	}
+	if err != nil && !errors.Is(err, errMissing) {
+		c.fail("a calendar that is gone was not removed", c.name, err)
+		return
+	}
+	if err := c.e.Store.SetCursor(c.ctx, c.person, c.kind, c.name, ""); err != nil {
+		c.fail("a cursor was not dropped", c.name, err)
+	}
+}
+
+// collections groups a person's pairs of a kind by collection.
+func (e *Engine) collections(ctx context.Context, person string, kind Kind) (map[string]map[string]*Pair, error) {
+	stored, err := e.Store.Pairs(ctx, person, kind)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]*Pair{}
+	for i := range stored {
+		p := stored[i]
+		if out[p.Collection] == nil {
+			out[p.Collection] = map[string]*Pair{}
+		}
+		out[p.Collection][p.ID] = &p
+	}
+	return out, nil
+}
+
+// uid is an entry's UID at the home: the same for the same item, always.
+func (e *Engine) uid(id string) string { return id + "@" + e.Driver.Name() + ".bridge" }
+
+// syncCalendars brings a person's calendars.
+func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, dav *DAV) (*result, error) {
+	homeSet, err := dav.homeSet(ctx, Calendars)
+	if err != nil {
+		return nil, err
+	}
+	token, err := acc.token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	calendars, err := e.Driver.Calendars(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	byCollection, err := e.collections(ctx, person, Calendars)
+	if err != nil {
+		return nil, err
+	}
+	res := &result{}
+	current := map[string]bool{}
+	for _, cal := range calendars {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		name := e.Driver.Prefix() + "-" + short(cal.ID, 12)
+		current[name] = true
+		c := &collection{e: e, ctx: ctx, person: person, kind: Calendars, dav: dav, name: name, target: homeSet + name + "/", pairs: byCollection[name], res: res}
+		if c.pairs == nil {
+			c.pairs = map[string]*Pair{}
+		}
+		title := cal.Name
+		if title == "" {
+			title = "Calendar"
+		}
+		cursor, err := c.open(title + " (" + e.Driver.Label() + ")")
+		if err != nil {
+			c.fail("a calendar was not made ready", cal.ID, err)
+			res.items += len(c.pairs)
+			continue
+		}
+		if token, err = acc.token(ctx); err != nil {
+			return res, err
+		}
+		listing, err := e.Driver.Events(ctx, token, cal, cursor)
+		if err != nil {
+			c.fail("a calendar was not read", cal.ID, err)
+			res.items += len(c.pairs)
+			continue
+		}
+		entries := make([]entry, 0, len(listing.Events))
+		for _, ev := range listing.Events {
+			en := entry{id: ev.ID, stamp: ev.Stamp, deleted: ev.Deleted}
+			if !ev.Deleted {
+				en.body = encodeEvent(ev, e.uid(ev.ID), e.now())
+			}
+			entries = append(entries, en)
+		}
+		before := res.failed
+		c.sync(entries, listing.Full)
+		if res.failed == before {
+			if err := e.Store.SetCursor(ctx, person, Calendars, name, listing.Cursor); err != nil {
+				c.fail("a cursor was not kept", cal.ID, err)
+			}
+		}
+		res.items += len(c.pairs)
+	}
+	for name, pairs := range byCollection {
+		if current[name] {
+			continue
+		}
+		c := &collection{e: e, ctx: ctx, person: person, kind: Calendars, dav: dav, name: name, target: homeSet + name + "/", pairs: pairs, res: res}
+		c.retire()
+	}
+	return res, nil
+}
+
+// syncContacts brings a person's contacts.
+func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, dav *DAV) (*result, error) {
+	homeSet, err := dav.homeSet(ctx, Contacts)
+	if err != nil {
+		return nil, err
+	}
+	byCollection, err := e.collections(ctx, person, Contacts)
+	if err != nil {
+		return nil, err
+	}
+	res := &result{}
+	name := e.Driver.Prefix() + "-contacts"
+	c := &collection{e: e, ctx: ctx, person: person, kind: Contacts, dav: dav, name: name, target: homeSet + name + "/", pairs: byCollection[name], res: res}
+	if c.pairs == nil {
+		c.pairs = map[string]*Pair{}
+	}
+	cursor, err := c.open(e.Driver.Label())
+	if err != nil {
+		return nil, err
+	}
+	token, err := acc.token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listing, err := e.Driver.People(ctx, token, cursor)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]entry, 0, len(listing.Contacts))
+	for _, ct := range listing.Contacts {
+		en := entry{id: ct.ID, stamp: ct.Stamp, deleted: ct.Deleted}
+		if !ct.Deleted {
+			en.body = encodeContact(ct, e.uid(ct.ID))
+		}
+		entries = append(entries, en)
+	}
+	c.sync(entries, listing.Full)
+	if res.failed == 0 {
+		if err := e.Store.SetCursor(ctx, person, Contacts, name, listing.Cursor); err != nil {
+			return res, err
+		}
+	}
+	res.items = len(c.pairs)
+	return res, nil
+}

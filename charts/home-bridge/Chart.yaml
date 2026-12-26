@@ -1,0 +1,6 @@
+apiVersion: v2
+name: home-bridge
+description: Home bridge (a person's files, calendars and contacts at Microsoft 365 or Google Workspace, brought into the tenant's home) for Gentian OS tenants
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
