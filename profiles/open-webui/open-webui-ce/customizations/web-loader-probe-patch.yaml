@@ -1,0 +1,92 @@
+# Customization record — see gentian-os/docs/guides/app-customization.md §5
+#
+# Covers the second patch to Open WebUI's backend that our image carries:
+# images/open-webui/patches/0002-no-probe-with-an-external-web-loader.patch.
+apiVersion: gentianos.io/v1alpha1
+kind: Customization
+metadata:
+  name: open-webui-ce.web-loader-probe-patch
+  labels:
+    gentianos.io/profile-name: open-webui-ce
+spec:
+  summary: "With an external page loader set, hand a page's address to the loader at once instead of first asking the page itself, which waits 30 seconds and longer where the app has no way out"
+
+  target:
+    family: open-webui
+    profile: open-webui-ce
+    appVersion: "0.14.3"
+    chartVersion: "15.2.0"
+
+  rung: L5
+  scope: profile
+
+  rungJustification:
+    L0: >-
+      No setting decides it. Before any page loader is asked, Open WebUI
+      requests the page itself to read its content type, with a fixed
+      timeout of 30 seconds that follows no setting, WEB_LOADER_TIMEOUT
+      included. ENABLE_RAG_LOCAL_WEB_FETCH does not skip the request.
+    L1: >-
+      Open WebUI has no drop-in surface for its backend code: the request is
+      in open_webui/retrieval/utils.py, inside the image.
+    L2: >-
+      A companion runs beside the app and cannot keep the app's own code
+      from making a request.
+    L3: >-
+      Open WebUI's plugin surfaces (functions, tools, pipelines) have no hook
+      in how the built-in page fetch works. A tool of our own in place of
+      the built-in one would leave attached web pages on the slow path.
+    L4: >-
+      The chart and its values decide what runs, not what the backend's code
+      does. A network rule that refuses instead of dropping would make the
+      request fail at once, but the tenant's default deny drops, and
+      opening the app a way out is what the page reader is there to avoid.
+
+  upstreamFirst:
+    attempted: true
+    forwarded: "yes"
+    url: https://github.com/open-webui/open-webui/issues/37200
+    reason: >-
+      Asked upstream for a setting that skips the request, or a timeout that
+      follows the loader's, with the change as a sketch; upstream takes code
+      changes as issues, not as pull requests.
+
+  artifacts:
+    - repo: gentian-org/gentian-apps
+      path: images/open-webui/patches/0002-no-probe-with-an-external-web-loader.patch
+      version: "0.14.3-slim-gentian2"
+    - repo: gentian-org/gentian-apps
+      path: images/open-webui
+      version: "0.14.3-slim-gentian2"
+
+  origin:
+    authorship: gentian
+    repoOwnership: gentian
+    reviewedBy: platform-team
+    supportContract: none
+
+  owner: platform-team
+  created: 2026-12-27
+  reviewBy: 2027-03-27
+  exitCriteria: >-
+    Gone when an Open WebUI release lets the request be skipped or shortened
+    beside an external page loader (open-webui/open-webui#37200): the
+    profile then sets that and the patch is removed. Until then, on every
+    Open WebUI upgrade the build fails if the patch no longer applies to the
+    new release.
+  upgradeRisk: low
+  testedAgainst: ["0.14.3"]
+
+  security:
+    macWaivers: []
+    newEgress: []
+    handlesPersonalData: false
+
+  licensing:
+    effect: none
+    notes: >-
+      One file of Open WebUI's backend is patched in upstream's image. No
+      branding, license check or paid feature is touched. Trust tier: as for
+      the first patch, the guide reserves L5 for trustTier platform; Open
+      WebUI stays certified until gentian-os#1064 settles which rung
+      obligations hold.
