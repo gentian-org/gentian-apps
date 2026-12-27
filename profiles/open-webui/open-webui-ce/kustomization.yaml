@@ -3,3 +3,4 @@ kind: Kustomization
 resources:
   - profile.yaml
   - customizations/tether-presences-patch.yaml
+  - customizations/web-loader-probe-patch.yaml

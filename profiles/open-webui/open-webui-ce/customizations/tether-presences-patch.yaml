@@ -55,10 +55,10 @@ spec:
   artifacts:
     - repo: gentian-org/gentian-apps
       path: images/open-webui/patches/0001-tether-presences-without-scan.patch
-      version: "0.14.3-slim-gentian1"
+      version: "0.14.3-slim-gentian2"
     - repo: gentian-org/gentian-apps
       path: images/open-webui
-      version: "0.14.3-slim-gentian1"
+      version: "0.14.3-slim-gentian2"
 
   origin:
     authorship: gentian

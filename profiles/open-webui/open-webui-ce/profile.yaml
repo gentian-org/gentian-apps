@@ -47,7 +47,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.11-dev"
+  version: "0.5.12-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
@@ -99,6 +99,9 @@ spec:
       integrations:
         web-search:
           endpointKey: gentian.webSearch.url
+        # Where the tenant's page reader answers, once granted.
+        web-pages:
+          endpointKey: gentian.webPages.url
         # Where the tenant's agent tools answer, and the realm client a
         # person signs in through to use them, once granted.
         agent-tools:
@@ -256,6 +259,15 @@ spec:
               name: open-webui-ce-sensitive-values
               key: integration-web-search-endpoint
               optional: true
+      # The tenant's page reader (spec.integrations below). Empty until an app
+      # that provides it is installed and its use granted; the command below
+      # points the app's page loader at it and away again.
+        - name: WEB_PAGES_URL
+          valueFrom:
+            secretKeyRef:
+              name: open-webui-ce-sensitive-values
+              key: integration-web-pages-endpoint
+              optional: true
       # The tenant's agent tools (spec.integrations below): the public address
       # of the tool gateway's token entry, and the id of the realm client a
       # person signs in through. Empty until a component that provides them is
@@ -274,8 +286,8 @@ spec:
               key: integration-agent-tools-client
               optional: true
 
-      # Applies WEB_SEARCH_URL and AGENT_TOOLS_URL, then starts the app as the
-      # image does.
+      # Applies WEB_SEARCH_URL, WEB_PAGES_URL and AGENT_TOOLS_URL, then starts
+      # the app as the image does.
       #
       # Open WebUI stores its settings in its database at first start and
       # prefers them to the environment from then on, so the environment alone
@@ -295,8 +307,14 @@ spec:
       # Everybody may use the connection; each person signs in to it once, and
       # the gateway lists them the tools of the apps they may use.
       #
-      # Answers are made from the results' titles and excerpts. The pages
-      # themselves are not read: this app reaches nothing outside the cluster.
+      # Answers are made from the results' titles and excerpts. A model that
+      # wants a page asks the tenant's page reader for it, which decides what
+      # may be read; without one the pages are not read. This app reaches
+      # nothing outside the cluster either way: with the reader set it does
+      # not try the page itself first (images/open-webui, patch 0002); it
+      # still looks the page's name up, and refuses one with no public
+      # address, before it hands the address over. As with
+      # the search, a page loader an administrator set up is left alone.
       command:
         - python3
         - -c
@@ -304,6 +322,7 @@ spec:
           import base64, hashlib, json, os, re, sqlite3, time
 
           want = os.environ.get("WEB_SEARCH_URL", "").strip()
+          pages = os.environ.get("WEB_PAGES_URL", "").strip()
           tools = os.environ.get("AGENT_TOOLS_URL", "").strip()
           tools_client = os.environ.get("AGENT_TOOLS_CLIENT", "").strip()
           TOOLS_ID = "agent-bridges"
@@ -343,6 +362,36 @@ spec:
               db.commit()
               db.close()
               return "turned on" if want else "turned off"
+
+          INSIDE = r"http://[^/]+\.svc\.cluster\.local[:/]"
+
+          def apply_pages():
+              path = os.path.join(os.environ.get("DATA_DIR") or "/app/backend/data", "webui.db")
+              if not os.path.exists(path):
+                  return "first start"
+              db = sqlite3.connect(path, timeout=30)
+              if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='config'").fetchone():
+                  return "first start"
+              rows = {k: json.loads(v) if isinstance(v, (str, bytes)) else v
+                      for k, v in db.execute("SELECT key, value FROM config")}
+              engine = rows.get("web.loader.engine") or ""
+              have = rows.get("web.loader.external_web_loader_url") or ""
+              ours = engine == "external" and re.match(INSIDE, have)
+              if engine not in ("", "safe_web") and not ours:
+                  return "set up by an administrator, left alone"
+              if (ours and have == pages) or not (pages or ours):
+                  return "unchanged"
+              # The reader asks for no key; Open WebUI sends one regardless.
+              new = {"web.loader.engine": "external" if pages else "",
+                     "web.loader.external_web_loader_url": pages,
+                     "web.loader.external_web_loader_api_key": "none" if pages else ""}
+              for key, value in new.items():
+                  db.execute("INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) "
+                             "DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                             (key, json.dumps(value), int(time.time())))
+              db.commit()
+              db.close()
+              return "turned on" if pages else "turned off"
 
           def tools_connection():
               from cryptography.fernet import Fernet
@@ -417,10 +466,21 @@ spec:
                   "WEB_SEARCH_RESULT_COUNT": "8",
                   "WEB_LOADER_TIMEOUT": "5",
               })
+          if pages:
+              # What the first start stores.
+              os.environ.update({
+                  "WEB_LOADER_ENGINE": "external",
+                  "EXTERNAL_WEB_LOADER_URL": pages,
+                  "EXTERNAL_WEB_LOADER_API_KEY": "none",
+              })
           try:
               print("web search: " + apply(), flush=True)
           except Exception as e:
               print(f"web search: settings not applied: {e}", flush=True)
+          try:
+              print("page reader: " + apply_pages(), flush=True)
+          except Exception as e:
+              print(f"page reader: settings not applied: {e}", flush=True)
           os.execvp("bash", ["bash", "start.sh"])
     # Where the model gateway is and the key for it come from the Secret the
     # platform writes for this app, llm-credentials-open-webui-ce
@@ -437,11 +497,13 @@ spec:
       ingress:
         enabled: false
 
-      # Our build of upstream's slim image, with a patched Tether presence
-      # list (images/open-webui, customizations/tether-presences-patch.yaml).
+      # Our build of upstream's slim image (images/open-webui), with a patched
+      # Tether presence list (customizations/tether-presences-patch.yaml) and
+      # no page request of its own beside an external page loader
+      # (customizations/web-loader-probe-patch.yaml).
       image:
         repository: ghcr.io/gentian-org/open-webui
-        tag: develop-a7218cb
+        tag: develop-92a3f33
 
       persistence:
         enabled: true
@@ -550,11 +612,15 @@ spec:
       protocol: http-html
 
   # Optional: the app runs without it, and offers no web search then.
-  # Nor with the second: it offers no agent tools then.
+  # Nor with the second, without which it reads no pages, nor with the third:
+  # it offers no agent tools then.
   integrations:
     - contract: web-search
       capabilities:
         - search
+    - contract: web-pages
+      capabilities:
+        - read
     - contract: agent-tools
       capabilities:
         - call
