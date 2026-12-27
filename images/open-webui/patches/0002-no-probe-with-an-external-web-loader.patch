@@ -1,0 +1,29 @@
+Web loader: no probe of the page when an external loader is set
+
+get_content_from_url() first asks the page itself for its content type, with
+a timeout of 30 seconds, and only then hands it to the configured web loader.
+A deployment that sets an external web loader may have no way out of its
+own: every address of the host is then waited for in turn, 30 to 60 seconds
+per page, before the loader that can reach it is asked. With the engine
+`external` the loader is asked at once; what kind of content an address
+holds is the loader's to say.
+
+gentian-apps#602.
+---
+--- a/backend/open_webui/retrieval/utils.py
++++ b/backend/open_webui/retrieval/utils.py
+@@ -249,6 +249,14 @@
+         content = ' '.join([doc.page_content for doc in docs])
+         return content, docs
+ 
++    # An external web loader fetches the page itself, and the deployment that sets one may have
++    # no way out of its own: do not probe, which would wait for a connection that never comes.
++    if config.get('web.loader.engine') == 'external':
++        loader = get_loader(request, url, config)
++        docs = loader.load()
++        content = ' '.join([doc.page_content for doc in docs])
++        return content, docs
++
+     # Streamed GET to check Content-Type without downloading the body.
+     # allow_redirects=False prevents redirect-based SSRF: validate_url() above is
+     # called on the originally-submitted URL only; following 3xx redirects without

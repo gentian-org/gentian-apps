@@ -8,6 +8,12 @@
 # (gentian-apps#577). The patch is reported upstream; this image carries it
 # until a release does.
 #
+# And: before it hands a page to the web loader, Open WebUI asks the page
+# itself what it holds. A tenant's app has no way out of its own, so with the
+# page bridge as its loader every page waited 30 to 60 seconds for that
+# question to fail. With an external loader set it is no longer asked
+# (gentian-apps#602).
+#
 # Every key of versions.env is passed as a build argument (CI's image
 # action), and no ARG here has a default: a version is written in
 # versions.env and nowhere else.
