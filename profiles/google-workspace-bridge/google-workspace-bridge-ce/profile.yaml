@@ -41,6 +41,10 @@
 # bridge's pods are never handed them, nor a person's lasting credential:
 # both stay with the liaison, which hands the bridge a short one per round.
 #
+# In the Admin Console, on the install's Settings (spec.settings): the time
+# between rounds, the brake on many deletions, and per way whether one
+# approved to go both ways is held to one way.
+#
 # ── What leaves the cluster ─────────────────────────────────────────────────
 # Requests to Google for the people who connected, with their credential.
 # Nothing of the tenant's is sent there.
@@ -65,7 +69,7 @@ spec:
   classes:
     - bridge
   trustTier: certified
-  version: "0.2.0-dev"
+  version: "0.3.0-dev"
   launch: none
 
   # The liaison keeps each person's sign-in at Google.
@@ -77,7 +81,7 @@ spec:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: home-bridge
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.1.0-develop.53b5923"
+      version: "0.1.0-develop.51d2804"
 
     valueMapping:
       database:
@@ -93,7 +97,7 @@ spec:
       connection: google-workspace-bridge-ce
       image:
         repository: ghcr.io/gentian-org/home-bridge
-        tag: develop-53b5923
+        tag: develop-51d2804
       # The platform's Secrets for this profile and install.
       vouching:
         secretName: vouching-google-workspace-bridge-ce
@@ -188,6 +192,43 @@ spec:
             parameters:
               - {name: access_type, value: offline}
               - {name: prompt, value: consent}
+
+  # What the tenant's administrator sets on the install, in the Admin Console.
+  settings:
+    - name: interval
+      displayName: "Time between rounds"
+      description: "How often the bridge looks for changes. A change on either side is on the other after the next round at the latest. Shorter rounds mean more requests to Google Workspace for every connected person."
+      type: choice
+      default: "15m"
+      valuePath: interval
+      options:
+        - {value: "15m", displayName: "Every 15 minutes"}
+        - {value: "1h", displayName: "Every hour"}
+        - {value: "6h", displayName: "Every 6 hours"}
+        - {value: "24h", displayName: "Once a day"}
+    - name: deletion-brake
+      displayName: "Hold back many deletions (percent)"
+      description: "Applies where a kind goes both ways. A round that would move more than 10 items and more than this share of a person's files, events or contacts to the trash at Google Workspace sends none of them and asks the person under Connections, who confirms them or has the items brought back. 0 switches the brake off; deletions held at that time are then sent."
+      type: integer
+      default: "25"
+      minimum: 0
+      maximum: 90
+      valuePath: brake.percent
+    - name: files-direction
+      displayName: "Files: one way or both ways"
+      description: "Only where the approver approved this way to go both ways. Both ways: what a person creates, changes or deletes among their files here is written back to Google Workspace, and a deletion moves the item to the trash there. One way: nothing is changed at Google Workspace, and changes made here stay here."
+      type: wayDirection
+      way: files
+    - name: calendars-direction
+      displayName: "Calendars: one way or both ways"
+      description: "Only where the approver approved this way to go both ways. Both ways: what a person creates, changes or deletes among their calendars here is written back to Google Workspace, and a deletion moves the item to the trash there. One way: nothing is changed at Google Workspace, and changes made here stay here."
+      type: wayDirection
+      way: calendars
+    - name: contacts-direction
+      displayName: "Contacts: one way or both ways"
+      description: "Only where the approver approved this way to go both ways. Both ways: what a person creates, changes or deletes among their contacts here is written back to Google Workspace, and a deletion moves the item to the trash there. One way: nothing is changed at Google Workspace, and changes made here stay here."
+      type: wayDirection
+      way: contacts
 
   # Not characterized against the customization ladder.
   customization:
