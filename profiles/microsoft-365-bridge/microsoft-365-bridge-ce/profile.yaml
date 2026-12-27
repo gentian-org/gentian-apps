@@ -17,9 +17,15 @@
 # on by itself. Approving a way is also what gives the bridge the home of
 # that kind; a way that is not approved copies nothing.
 #
-# One way only: the scopes below read at Microsoft 365 and nothing else, so the
-# bridge cannot change anything there. What a person changes in the copy
-# here stays here; a file changed on both sides is kept beside the new one.
+# One way unless the approver says otherwise: a way reads at Microsoft 365 and
+# changes nothing there. What a person changes in the copy here stays here;
+# a file changed on both sides is kept beside the new one.
+#
+# Both ways where the approver chooses it for a way (scopesBothWays): what a
+# person creates, changes or deletes in the home is then written back to
+# their account. A deletion moves the item to the trash there. Events that
+# have attendees and documents Microsoft 365 converts on the way are never
+# written back. People who connected before connect again to allow it.
 #
 # ── What a person does ──────────────────────────────────────────────────────
 # Each person connects their own account in the desktop, under Account →
@@ -75,7 +81,7 @@ spec:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: home-bridge
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.1.0-develop.64f94a6"
+      version: "0.1.0-develop.53b5923"
 
     valueMapping:
       database:
@@ -91,7 +97,7 @@ spec:
       connection: microsoft-365-bridge-ce
       image:
         repository: ghcr.io/gentian-org/home-bridge
-        tag: develop-64f94a6
+        tag: develop-53b5923
       # The platform's Secrets for this profile and install.
       vouching:
         secretName: vouching-microsoft-365-bridge-ce
@@ -117,7 +123,7 @@ spec:
         - name: microsoft-graph
           hosts:
             - graph.microsoft.com
-          reason: "Reads the files, calendars and contacts of the people who connected their Microsoft account, as each of them."
+          reason: "Reads the files, calendars and contacts of the people who connected their Microsoft account, as each of them, and writes their changes back for the ways approved to go both ways."
         - name: onedrive-content
           hostsAtApproval: true
           reason: "Downloads the content of OneDrive files from the hosts Microsoft keeps them at for your organization, for example <name>-my.sharepoint.com. Name the hosts of the Microsoft tenants your people sign in to."
@@ -126,7 +132,7 @@ spec:
     supplied:
       - name: microsoft
         displayName: "Microsoft Entra app registration"
-        description: "The app registration people sign in as at Microsoft: its Application (client) ID and a client secret. Register it in Microsoft Entra with the redirect address https://liaison.<your workspace's domain>/connections/callback and the delegated Microsoft Graph permissions offline_access, Files.Read, Calendars.Read and Contacts.Read."
+        description: "The app registration people sign in as at Microsoft: its Application (client) ID and a client secret. Register it in Microsoft Entra with the redirect address https://liaison.<your workspace's domain>/connections/callback and the delegated Microsoft Graph permissions offline_access, Files.Read, Calendars.Read and Contacts.Read. For a way that goes both ways, add Files.ReadWrite, Calendars.ReadWrite or Contacts.ReadWrite."
         fields:
           - key: client_id
             valuePath: id
@@ -150,6 +156,7 @@ spec:
           oauth:
             issuer: https://login.microsoftonline.com/common/v2.0
             scopes: [offline_access, Files.Read]
+            scopesBothWays: [offline_access, Files.ReadWrite]
             client: microsoft
 
       - name: calendars
@@ -161,6 +168,7 @@ spec:
           oauth:
             issuer: https://login.microsoftonline.com/common/v2.0
             scopes: [offline_access, Calendars.Read]
+            scopesBothWays: [offline_access, Calendars.ReadWrite]
             client: microsoft
 
       - name: contacts
@@ -172,6 +180,7 @@ spec:
           oauth:
             issuer: https://login.microsoftonline.com/common/v2.0
             scopes: [offline_access, Contacts.Read]
+            scopesBothWays: [offline_access, Contacts.ReadWrite]
             client: microsoft
 
   # Not characterized against the customization ladder.
