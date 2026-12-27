@@ -19,6 +19,9 @@ import (
 //   - a pair whose entry is gone was removed in the home and is taken away
 //     at the service, while that is still at the version the pair says.
 //     Otherwise the service's version stays and comes back into the home.
+//     Where a round would take many away, across all collections of the
+//     kind, the brake holds them back until the person says what becomes of
+//     them (brake.go).
 //
 // An entry both sides changed is first kept beside itself as a new entry
 // that says so; the service's version then takes the paired entry, and the
@@ -108,38 +111,42 @@ func (e *Engine) contactsOut(ctx context.Context) outbound {
 func (c *collection) token() (string, error) { return c.acc.token(c.ctx) }
 
 // round brings a reading of the outside service into the collection and,
-// where the kind goes both ways, writes what changed in the collection to
-// the service.
-func (c *collection) round(entries []entry, full, both bool, out outbound) {
+// where the kind goes both ways, writes what was made or changed in the
+// collection to the service. It answers the pairs whose entry was removed in
+// the home: taking those away at the service is the brake's to decide on,
+// for all collections of the kind at once (settle). seen is false where the
+// home's side could not be read, so that what was removed there is not
+// known.
+func (c *collection) round(entries []entry, full, both bool, out outbound) (gone []*Pair, seen bool) {
 	if !both {
 		c.sync(entries, full)
-		return
+		return nil, true
 	}
 	home, err := c.listHome()
 	if err != nil {
 		// Without the home's side nothing is sent; the mirror goes on.
 		c.fail("a collection was not read at the home", c.name, err)
 		c.sync(entries, full)
-		return
+		return nil, false
 	}
 	// What the reading has news of is the service's to say this round.
-	news, seen := map[string]bool{}, map[string]bool{}
+	news, listed := map[string]bool{}, map[string]bool{}
 	for _, en := range entries {
-		seen[en.id] = true
+		listed[en.id] = true
 		if p := c.pairs[en.id]; p == nil || en.deleted || en.stamp == "" || p.Stamp != en.stamp {
 			news[en.id] = true
 		}
 	}
 	if full {
 		for id := range c.pairs {
-			if !seen[id] {
+			if !listed[id] {
 				news[id] = true
 			}
 		}
 	}
 	c.conflicts(entries, home)
 	c.sync(entries, full)
-	c.outward(home, news, out)
+	return c.outward(home, news, out), true
 }
 
 // listHome reads what is in the collection at the home: the version of
@@ -212,10 +219,29 @@ func (c *collection) conflicts(entries []entry, home map[string]string) {
 	}
 }
 
-// outward writes what changed in the collection to the outside service.
-// home is the collection as it was read before the round wrote into it;
-// news are the items the service's reading spoke of, which are left alone.
-func (c *collection) outward(home map[string]string, news map[string]bool, out outbound) {
+// refused counts an entry that is not written back, by why, and reports
+// whether err is such a reason.
+func (c *collection) refused(err error) bool {
+	switch {
+	case errors.Is(err, errReadOnly):
+		c.res.readOnly++
+	case errors.Is(err, errUnsendable):
+		c.res.unsent++
+		c.e.Log.Info("an entry of the home was not written back", "person", c.person, "kind", string(c.kind), "collection", c.name, "why", err.Error())
+	case errors.Is(err, errOutsideChanged):
+		// The next reading of the service brings its version.
+	default:
+		return false
+	}
+	return true
+}
+
+// outward writes what was made or changed in the collection to the outside
+// service, and answers the pairs whose entry was removed there, which would
+// be taken away at the service. home is the collection as it was read before
+// the round wrote into it; news are the items the service's reading spoke
+// of, which are left alone.
+func (c *collection) outward(home map[string]string, news map[string]bool, out outbound) []*Pair {
 	byHref := map[string]*Pair{}
 	for _, p := range c.pairs {
 		byHref[p.Href] = p
@@ -225,24 +251,9 @@ func (c *collection) outward(home map[string]string, news map[string]bool, out o
 		hrefs = append(hrefs, href)
 	}
 	sort.Strings(hrefs)
-	// refused counts what is not written back, by why.
-	refused := func(err error) bool {
-		switch {
-		case errors.Is(err, errReadOnly):
-			c.res.readOnly++
-		case errors.Is(err, errUnsendable):
-			c.res.unsent++
-			c.e.Log.Info("an entry of the home was not written back", "person", c.person, "kind", string(c.kind), "collection", c.name, "why", err.Error())
-		case errors.Is(err, errOutsideChanged):
-			// The next reading of the service brings its version.
-		default:
-			return false
-		}
-		return true
-	}
 	for _, href := range hrefs {
 		if c.ctx.Err() != nil {
-			return
+			return nil
 		}
 		p := byHref[href]
 		switch {
@@ -273,7 +284,7 @@ func (c *collection) outward(home map[string]string, news map[string]bool, out o
 			if err == nil && id == "" {
 				err = errors.New("the service made an item and named none")
 			}
-			if refused(err) {
+			if c.refused(err) {
 				continue
 			}
 			if err != nil {
@@ -284,7 +295,7 @@ func (c *collection) outward(home map[string]string, news map[string]bool, out o
 			c.pairs[id] = p
 		} else {
 			stamp, err := out.update(token, p, body)
-			if refused(err) {
+			if c.refused(err) {
 				continue
 			}
 			if err != nil {
@@ -299,34 +310,142 @@ func (c *collection) outward(home map[string]string, news map[string]bool, out o
 	}
 	var gone []*Pair
 	for id, p := range c.pairs {
-		if _, there := home[p.Href]; !there && !news[id] {
-			gone = append(gone, p)
-		}
-	}
-	sort.Slice(gone, func(i, j int) bool { return gone[i].ID < gone[j].ID })
-	for _, p := range gone {
-		if c.ctx.Err() != nil {
-			return
+		if _, there := home[p.Href]; there || news[id] {
+			continue
 		}
 		if p.OneWay {
 			c.res.readOnly++
 			continue
 		}
-		token, err := c.token()
-		if err == nil {
-			err = out.remove(token, p)
+		gone = append(gone, p)
+	}
+	sort.Slice(gone, func(i, j int) bool { return gone[i].ID < gone[j].ID })
+	return gone
+}
+
+// remove takes away at the service the item of a pair whose entry was
+// removed in the home, and lets go of the pair.
+func (c *collection) remove(p *Pair, out outbound) {
+	token, err := c.token()
+	if err == nil {
+		err = out.remove(token, p)
+	}
+	if c.refused(err) {
+		return
+	}
+	if err != nil {
+		c.fail("an entry removed here was not taken away at the service", p.ID, err)
+		return
+	}
+	if err := c.e.Store.Remove(c.ctx, *p); err != nil {
+		c.fail("a pair was not dropped", p.ID, err)
+		return
+	}
+	delete(c.pairs, p.ID)
+}
+
+// removals are the deletions one collection would send in a round.
+type removals struct {
+	c    *collection
+	out  outbound
+	gone []*Pair // the pairs whose entry was removed in the home
+	// all reads everything the service has for the collection, ready for
+	// the home: the round's own reading where that was of everything.
+	all func() ([]entry, error)
+	// cursor is where the next reading of the service starts, as the round
+	// left it.
+	cursor string
+}
+
+// settle is the end of a round for calendars or contacts: what was removed
+// in the home is taken away at the service, held back, or brought back, as
+// the brake says for all of the kind's collections together. before is how
+// many pairs of the kind the mirror held when the round began; whole says
+// every collection of the kind was read on both sides.
+func (e *Engine) settle(ctx context.Context, person string, kind Kind, before int, answer HeldAnswer, waiting []removals, whole bool, res *result) {
+	var keys []string
+	for _, w := range waiting {
+		for _, p := range w.gone {
+			keys = append(keys, w.c.name+"\x00"+p.ID)
 		}
-		if refused(err) {
-			continue
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	switch what, token := e.brake(ctx, person, kind, keys, before, answer, whole); what {
+	case holdThem:
+		res.braked = &Held{Count: len(keys), Token: token}
+	case restoreThem:
+		for _, w := range waiting {
+			w.c.restore(w)
 		}
-		if err != nil {
-			c.fail("an entry removed here was not taken away at the service", p.ID, err)
-			continue
+	default:
+		for _, w := range waiting {
+			for _, p := range w.gone {
+				if ctx.Err() != nil {
+					return
+				}
+				w.c.remove(p, w.out)
+			}
 		}
+	}
+}
+
+// restore brings back into the collection the entries that were removed in
+// the home: the person's answer to deletions the brake held. Nothing is
+// taken away at the service.
+//
+// The mirror first lets go of every one of them and forgets how far the
+// service was read. Whatever happens from there on, none of them is taken
+// for removed here again; and an entry that does not come back now, or a
+// round that is cut short, leaves a collection the next round reads whole,
+// which brings what is missing as new. An item that is gone at the service
+// as well has nothing to come back from, and stays let go of.
+func (c *collection) restore(w removals) {
+	if err := c.e.Store.SetCursor(c.ctx, c.person, c.kind, c.name, ""); err != nil {
+		// Nothing was let go of: the next round finds the same set, and the
+		// same answer.
+		c.fail("the entries removed here were not brought back", c.name, err)
+		return
+	}
+	for _, p := range w.gone {
 		if err := c.e.Store.Remove(c.ctx, *p); err != nil {
 			c.fail("a pair was not dropped", p.ID, err)
+		}
+	}
+	// Read while the pairs are still at hand: an entry the home made keeps
+	// the UID it had.
+	entries, err := w.all()
+	byID := map[string]entry{}
+	for _, en := range entries {
+		byID[en.id] = en
+	}
+	failed := c.res.failed
+	if err != nil {
+		c.fail("the entries removed here were not brought back", c.name, err)
+	}
+	for _, p := range w.gone {
+		delete(c.pairs, p.ID)
+		en, there := byID[p.ID]
+		if err != nil || !there || en.deleted {
 			continue
 		}
-		delete(c.pairs, p.ID)
+		if cerr := c.ctx.Err(); cerr != nil {
+			c.fail("an entry removed here was not brought back", p.ID, cerr)
+			continue
+		}
+		// At the place and under the name it had, as a new entry: nothing
+		// is there to write over.
+		was := *p
+		was.ETag = ""
+		c.write(en, &was)
+	}
+	if c.res.failed > failed {
+		return
+	}
+	// All of them are back: the next reading starts where the round left
+	// it.
+	if err := c.e.Store.SetCursor(c.ctx, c.person, c.kind, c.name, w.cursor); err != nil {
+		c.fail("a cursor was not kept", c.name, err)
 	}
 }

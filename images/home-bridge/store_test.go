@@ -96,9 +96,38 @@ func TestStore(t *testing.T) {
 				t.Fatalf("an emptied cursor: %q", c)
 			}
 
+			// Whether the brake holds, per person and kind; set twice is set.
+			if on, err := s.Holding(ctx, "ada", Files); err != nil || on {
+				t.Fatalf("holding never kept: %v %v", on, err)
+			}
+			for _, set := range []struct {
+				person string
+				kind   Kind
+			}{{"ada", Files}, {"ada", Files}, {"ada", Contacts}, {"bob", Files}} {
+				if err := s.SetHolding(ctx, set.person, set.kind, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.SetHolding(ctx, "ada", Contacts, false); err != nil {
+				t.Fatal(err)
+			}
+			heldFiles, _ := s.Holding(ctx, "ada", Files)
+			heldContacts, _ := s.Holding(ctx, "ada", Contacts)
+			heldEvents, _ := s.Holding(ctx, "ada", Calendars)
+			if !heldFiles || heldContacts || heldEvents {
+				t.Fatalf("holding: files %v contacts %v calendars %v", heldFiles, heldContacts, heldEvents)
+			}
+
 			if err := s.Forget(ctx, "ada"); err != nil {
 				t.Fatal(err)
 			}
+			if on, _ := s.Holding(ctx, "ada", Files); on {
+				t.Fatal("after forgetting, the brake still holds")
+			}
+			if on, _ := s.Holding(ctx, "bob", Files); !on {
+				t.Fatal("somebody else's brake was let go of")
+			}
+			_ = s.SetHolding(ctx, "bob", Files, false)
 			files, _ := s.Pairs(ctx, "ada", Files)
 			events, _ := s.Pairs(ctx, "ada", Calendars)
 			cursor, _ := s.Cursor(ctx, "ada", Files, "")

@@ -87,6 +87,8 @@ spec:
               value: {{ .Values.database.url | quote }}
               {{- end }}
             - {name: INTERVAL, value: {{ .Values.interval | quote }}}
+            - {name: BRAKE_PERCENT, value: {{ .Values.brake.percent | toString | quote }}}
+            - {name: BRAKE_MIN_ITEMS, value: {{ .Values.brake.minItems | toString | quote }}}
             - {name: LISTEN, value: ":{{ .Values.port }}"}
             {{- with .Values.filesFolder }}
             - {name: FILES_FOLDER, value: {{ . | quote }}}

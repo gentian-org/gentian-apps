@@ -23,6 +23,9 @@ import (
 // kind goes both ways for a person where the workspace set it so (the
 // liaison says which kinds) and the person granted writing at the outside
 // service; without that grant it goes one way, and the person is told.
+// What is removed in the home goes to the trash at the outside service,
+// unless a round would send many such deletions at once: those are held
+// back until the person says what becomes of them (brake.go).
 
 // Engine is the bridge at work.
 type Engine struct {
@@ -31,6 +34,10 @@ type Engine struct {
 	Homes        map[Kind]Home
 	FilesFolder  string
 	MaxFileBytes int64
+	// The brake on many deletions in one round (brake.go). 0 percent
+	// switches it off.
+	BrakePercent  int
+	BrakeMinItems int
 
 	Registrar interface {
 		People(ctx context.Context) ([]string, error)
@@ -72,6 +79,8 @@ type result struct {
 	readOnly  int // events with attendees or of somebody else's making
 	converted int // copies of documents the outside service converts
 	unsent    int // entries of a form the outside service does not take
+	// braked is set where the brake holds the round's deletions back.
+	braked *Held
 }
 
 // access is a person's credential at the outside service, asked for again
@@ -163,16 +172,20 @@ func (e *Engine) person(ctx context.Context, person string) {
 			var res *result
 			switch kind {
 			case Files:
-				res, err = e.syncFiles(ctx, person, acc, dav, both)
+				res, err = e.syncFiles(ctx, person, acc, dav, both, cred.Held[kind])
 			case Calendars:
-				res, err = e.syncCalendars(ctx, person, acc, dav, both)
+				res, err = e.syncCalendars(ctx, person, acc, dav, both, cred.Held[kind])
 			case Contacts:
-				res, err = e.syncContacts(ctx, person, acc, dav, both)
+				res, err = e.syncContacts(ctx, person, acc, dav, both, cred.Held[kind])
 			}
 			if res != nil {
 				report.Items = res.items
 			}
 			report.OK, report.Detail = e.verdict(kind, res, err)
+			if res != nil && res.braked != nil {
+				report.Held = res.braked
+				report.Detail = strings.TrimSpace(report.Detail + " " + heldDetail(res.braked.Count))
+			}
 			if oneWayNote != "" {
 				report.Detail = strings.TrimSpace(report.Detail + " " + oneWayNote)
 			}

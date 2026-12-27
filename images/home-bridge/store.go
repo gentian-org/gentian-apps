@@ -49,8 +49,9 @@ type Pair struct {
 	OneWay bool
 }
 
-// Store keeps the pairs, and per person the place the outside service was
-// last read up to (a cursor per kind and scope).
+// Store keeps the pairs, per person the place the outside service was last
+// read up to (a cursor per kind and scope), and per person and kind whether
+// the brake is holding deletions back (brake.go).
 type Store interface {
 	Pairs(ctx context.Context, person string, kind Kind) ([]Pair, error)
 	Save(ctx context.Context, p Pair) error
@@ -58,6 +59,11 @@ type Store interface {
 	Cursor(ctx context.Context, person string, kind Kind, scope string) (string, error)
 	// SetCursor keeps a cursor; an empty one is forgotten.
 	SetCursor(ctx context.Context, person string, kind Kind, scope, cursor string) error
+	// Holding reports whether the brake is holding a person's deletions of a
+	// kind back.
+	Holding(ctx context.Context, person string, kind Kind) (bool, error)
+	// SetHolding keeps that the brake is holding, or that it is not anymore.
+	SetHolding(ctx context.Context, person string, kind Kind, holding bool) error
 	// Forget drops everything kept about a person.
 	Forget(ctx context.Context, person string) error
 }
@@ -67,6 +73,7 @@ type Memory struct {
 	mu      sync.Mutex
 	pairs   map[[4]string]Pair
 	cursors map[[3]string]string
+	holding map[[2]string]bool
 }
 
 func memKey(p Pair) [4]string { return [4]string{p.Person, string(p.Kind), p.Collection, p.ID} }
@@ -126,9 +133,34 @@ func (m *Memory) SetCursor(_ context.Context, person string, kind Kind, scope, c
 	return nil
 }
 
+func (m *Memory) Holding(_ context.Context, person string, kind Kind) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.holding[[2]string{person, string(kind)}], nil
+}
+
+func (m *Memory) SetHolding(_ context.Context, person string, kind Kind, holding bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !holding {
+		delete(m.holding, [2]string{person, string(kind)})
+		return nil
+	}
+	if m.holding == nil {
+		m.holding = map[[2]string]bool{}
+	}
+	m.holding[[2]string{person, string(kind)}] = true
+	return nil
+}
+
 func (m *Memory) Forget(_ context.Context, person string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for k := range m.holding {
+		if k[0] == person {
+			delete(m.holding, k)
+		}
+	}
 	for k := range m.pairs {
 		if k[0] == person {
 			delete(m.pairs, k)
@@ -172,6 +204,12 @@ CREATE TABLE IF NOT EXISTS home_bridge_cursors (
 	scope  text NOT NULL,
 	token  text NOT NULL,
 	PRIMARY KEY (driver, person, kind, scope)
+);
+CREATE TABLE IF NOT EXISTS home_bridge_holding (
+	driver text NOT NULL,
+	person text NOT NULL,
+	kind   text NOT NULL,
+	PRIMARY KEY (driver, person, kind)
 )`
 
 // OpenPostgres connects and makes the tables where they are not there.
@@ -248,7 +286,28 @@ func (s *Postgres) SetCursor(ctx context.Context, person string, kind Kind, scop
 	return err
 }
 
+func (s *Postgres) Holding(ctx context.Context, person string, kind Kind) (bool, error) {
+	var holding bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM home_bridge_holding
+		WHERE driver = $1 AND person = $2 AND kind = $3)`, s.Driver, person, string(kind)).Scan(&holding)
+	return holding, err
+}
+
+func (s *Postgres) SetHolding(ctx context.Context, person string, kind Kind, holding bool) error {
+	if !holding {
+		_, err := s.Pool.Exec(ctx, `DELETE FROM home_bridge_holding
+			WHERE driver = $1 AND person = $2 AND kind = $3`, s.Driver, person, string(kind))
+		return err
+	}
+	_, err := s.Pool.Exec(ctx, `INSERT INTO home_bridge_holding (driver, person, kind)
+		VALUES ($1, $2, $3) ON CONFLICT (driver, person, kind) DO NOTHING`, s.Driver, person, string(kind))
+	return err
+}
+
 func (s *Postgres) Forget(ctx context.Context, person string) error {
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM home_bridge_holding WHERE driver = $1 AND person = $2`, s.Driver, person); err != nil {
+		return err
+	}
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM home_bridge_pairs WHERE driver = $1 AND person = $2`, s.Driver, person); err != nil {
 		return err
 	}

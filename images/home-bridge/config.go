@@ -51,9 +51,20 @@ type Config struct {
 	Listen       string
 	FilesFolder  string
 	MaxFileBytes int64
+
+	// The brake on many deletions in one round (brake.go): it takes hold
+	// where a round would send more than BrakeMinItems deletions of a kind
+	// and more than BrakePercent of the pairs of that kind. 0 percent
+	// switches it off.
+	BrakePercent  int
+	BrakeMinItems int
 }
 
-const defaultMaxFileBytes = int64(2) << 30
+const (
+	defaultMaxFileBytes  = int64(2) << 30
+	defaultBrakePercent  = 25
+	defaultBrakeMinItems = 10
+)
 
 // readConfig reads the environment. What the service cannot run without is
 // an error; a kind without a home is not.
@@ -86,6 +97,7 @@ func readConfig(getenv func(string) string) (Config, error) {
 			Contacts:  {URL: strings.TrimSpace(getenv("HOME_CONTACTS_URL")), Scope: strings.TrimSpace(getenv("HOME_CONTACTS_SCOPE"))},
 		},
 	}
+	c.BrakePercent, c.BrakeMinItems = defaultBrakePercent, defaultBrakeMinItems
 	if len(missing) > 0 {
 		return Config{}, errors.New(strings.Join(missing, ", ") + " not set")
 	}
@@ -114,6 +126,20 @@ func readConfig(getenv func(string) string) (Config, error) {
 			return Config{}, errors.New("MAX_FILE_BYTES is a number of bytes above zero")
 		}
 		c.MaxFileBytes = n
+	}
+	if v := strings.TrimSpace(getenv("BRAKE_PERCENT")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 100 {
+			return Config{}, errors.New("BRAKE_PERCENT is a number from 0 to 100; 0 switches the brake off")
+		}
+		c.BrakePercent = n
+	}
+	if v := strings.TrimSpace(getenv("BRAKE_MIN_ITEMS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return Config{}, errors.New("BRAKE_MIN_ITEMS is a number of items, zero or more")
+		}
+		c.BrakeMinItems = n
 	}
 	// The database's address as the platform writes it for Python services
 	// names a driver, which pgx does not know.

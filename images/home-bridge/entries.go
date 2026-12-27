@@ -85,44 +85,7 @@ func (c *collection) sync(entries []entry, full bool) {
 		if (p != nil && en.stamp != "" && p.Stamp == en.stamp) || c.held[en.id] {
 			continue
 		}
-		// The entry's name at the home is a hash of its id: ids of the
-		// outside services are long and hold characters an address does
-		// not take well.
-		href, ifMatch := short(en.id, 32)+c.ext(), ""
-		if p != nil {
-			href, ifMatch = p.Href, p.ETag
-		}
-		target := c.target + href
-		etag, err := c.dav.putEntry(c.ctx, target, c.contentType(), en.body, ifMatch, ifMatch == "")
-		if errors.Is(err, ErrChanged) {
-			// The home's copy is another than the pair says: somebody
-			// changed or removed it there, or the pair was lost. The
-			// collection is a mirror, so it follows the outside service.
-			st, serr := c.dav.stat(c.ctx, target)
-			if serr != nil {
-				err = serr
-			} else {
-				etag, err = c.dav.putEntry(c.ctx, target, c.contentType(), en.body, st.ETag, !st.Exists)
-			}
-		}
-		if err != nil {
-			c.fail("an entry was not written", en.id, err)
-			continue
-		}
-		if etag == "" {
-			if st, err := c.dav.stat(c.ctx, target); err == nil {
-				etag = st.ETag
-			}
-		}
-		np := &Pair{Person: c.person, Kind: c.kind, Collection: c.name, ID: en.id, Stamp: en.stamp, Href: href, ETag: etag, OneWay: en.oneWay}
-		if p != nil {
-			np.Name = p.Name
-		}
-		if err := c.e.Store.Save(c.ctx, *np); err != nil {
-			c.fail("a pair was not kept", en.id, err)
-			continue
-		}
-		c.pairs[en.id] = np
+		c.write(en, p)
 	}
 	if !full {
 		return
@@ -132,6 +95,50 @@ func (c *collection) sync(entries []entry, full bool) {
 			c.drop(p)
 		}
 	}
+}
+
+// write puts an item of the outside service into the collection and pairs
+// the two: over the entry of the pair it has (p), or as a new entry where it
+// has none. It reports whether the entry is there and paired.
+func (c *collection) write(en entry, p *Pair) bool {
+	// The entry's name at the home is a hash of its id: ids of the outside
+	// services are long and hold characters an address does not take well.
+	href, ifMatch := short(en.id, 32)+c.ext(), ""
+	if p != nil {
+		href, ifMatch = p.Href, p.ETag
+	}
+	target := c.target + href
+	etag, err := c.dav.putEntry(c.ctx, target, c.contentType(), en.body, ifMatch, ifMatch == "")
+	if errors.Is(err, ErrChanged) {
+		// The home's copy is another than the pair says: somebody changed
+		// or removed it there, or the pair was lost. The collection is a
+		// mirror, so it follows the outside service.
+		st, serr := c.dav.stat(c.ctx, target)
+		if serr != nil {
+			err = serr
+		} else {
+			etag, err = c.dav.putEntry(c.ctx, target, c.contentType(), en.body, st.ETag, !st.Exists)
+		}
+	}
+	if err != nil {
+		c.fail("an entry was not written", en.id, err)
+		return false
+	}
+	if etag == "" {
+		if st, err := c.dav.stat(c.ctx, target); err == nil {
+			etag = st.ETag
+		}
+	}
+	np := &Pair{Person: c.person, Kind: c.kind, Collection: c.name, ID: en.id, Stamp: en.stamp, Href: href, ETag: etag, OneWay: en.oneWay}
+	if p != nil {
+		np.Name = p.Name
+	}
+	if err := c.e.Store.Save(c.ctx, *np); err != nil {
+		c.fail("a pair was not kept", en.id, err)
+		return false
+	}
+	c.pairs[en.id] = np
+	return true
 }
 
 // drop removes an entry that is gone at the outside service, while the
@@ -226,7 +233,7 @@ func (c *collection) uid(id string) string {
 }
 
 // syncCalendars brings a person's calendars.
-func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, dav *DAV, both bool) (*result, error) {
+func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, dav *DAV, both bool, answer HeldAnswer) (*result, error) {
 	homeSet, err := dav.homeSet(ctx, Calendars)
 	if err != nil {
 		return nil, err
@@ -244,6 +251,13 @@ func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, 
 		return nil, err
 	}
 	res := &result{}
+	before := 0
+	for _, pairs := range byCollection {
+		before += len(pairs)
+	}
+	var waiting []removals
+	var read []*collection
+	whole := true
 	current := map[string]bool{}
 	for _, cal := range calendars {
 		if ctx.Err() != nil {
@@ -263,6 +277,7 @@ func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, 
 		if err != nil {
 			c.fail("a calendar was not made ready", cal.ID, err)
 			res.items += len(c.pairs)
+			whole = false
 			continue
 		}
 		if token, err = acc.token(ctx); err != nil {
@@ -272,24 +287,54 @@ func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, 
 		if err != nil {
 			c.fail("a calendar was not read", cal.ID, err)
 			res.items += len(c.pairs)
+			whole = false
 			continue
 		}
-		entries := make([]entry, 0, len(listing.Events))
-		for _, ev := range listing.Events {
-			en := entry{id: ev.ID, stamp: ev.Stamp, deleted: ev.Deleted}
-			if !ev.Deleted {
-				en.oneWay = ev.readOnly()
-				en.body = encodeEvent(ev, c.uid(ev.ID), e.now())
+		ready := func(events []Event) []entry {
+			entries := make([]entry, 0, len(events))
+			for _, ev := range events {
+				en := entry{id: ev.ID, stamp: ev.Stamp, deleted: ev.Deleted}
+				if !ev.Deleted {
+					en.oneWay = ev.readOnly()
+					en.body = encodeEvent(ev, c.uid(ev.ID), e.now())
+				}
+				entries = append(entries, en)
 			}
-			entries = append(entries, en)
+			return entries
 		}
-		before := res.failed
-		c.round(entries, listing.Full, both, e.eventsOut(ctx, cal))
-		if res.failed == before {
-			if err := e.Store.SetCursor(ctx, person, Calendars, name, listing.Cursor); err != nil {
+		entries := ready(listing.Events)
+		failed := res.failed
+		out := e.eventsOut(ctx, cal)
+		gone, seen := c.round(entries, listing.Full, both, out)
+		whole = whole && seen
+		if res.failed == failed {
+			cursor = listing.Cursor
+			if err := e.Store.SetCursor(ctx, person, Calendars, name, cursor); err != nil {
 				c.fail("a cursor was not kept", cal.ID, err)
 			}
 		}
+		read = append(read, c)
+		if len(gone) > 0 {
+			waiting = append(waiting, removals{c: c, out: out, gone: gone, cursor: cursor, all: func() ([]entry, error) {
+				if listing.Full {
+					return entries, nil
+				}
+				token, err := acc.token(ctx)
+				if err != nil {
+					return nil, err
+				}
+				everything, err := e.Driver.Events(ctx, token, cal, "")
+				if err != nil {
+					return nil, err
+				}
+				return ready(everything.Events), nil
+			}})
+		}
+	}
+	if both {
+		e.settle(ctx, person, Calendars, before, answer, waiting, whole, res)
+	}
+	for _, c := range read {
 		res.items += len(c.pairs)
 	}
 	for name, pairs := range byCollection {
@@ -303,7 +348,7 @@ func (e *Engine) syncCalendars(ctx context.Context, person string, acc *access, 
 }
 
 // syncContacts brings a person's contacts.
-func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, dav *DAV, both bool) (*result, error) {
+func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, dav *DAV, both bool, answer HeldAnswer) (*result, error) {
 	homeSet, err := dav.homeSet(ctx, Contacts)
 	if err != nil {
 		return nil, err
@@ -313,6 +358,10 @@ func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, d
 		return nil, err
 	}
 	res := &result{}
+	before := 0
+	for _, pairs := range byCollection {
+		before += len(pairs)
+	}
 	name := e.Driver.Prefix() + "-contacts"
 	c := &collection{e: e, ctx: ctx, person: person, kind: Contacts, dav: dav, acc: acc, name: name, target: homeSet + name + "/", pairs: byCollection[name], res: res}
 	if c.pairs == nil {
@@ -330,19 +379,41 @@ func (e *Engine) syncContacts(ctx context.Context, person string, acc *access, d
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]entry, 0, len(listing.Contacts))
-	for _, ct := range listing.Contacts {
-		en := entry{id: ct.ID, stamp: ct.Stamp, deleted: ct.Deleted}
-		if !ct.Deleted {
-			en.body = encodeContact(ct, c.uid(ct.ID))
+	ready := func(contacts []Contact) []entry {
+		entries := make([]entry, 0, len(contacts))
+		for _, ct := range contacts {
+			en := entry{id: ct.ID, stamp: ct.Stamp, deleted: ct.Deleted}
+			if !ct.Deleted {
+				en.body = encodeContact(ct, c.uid(ct.ID))
+			}
+			entries = append(entries, en)
 		}
-		entries = append(entries, en)
+		return entries
 	}
-	c.round(entries, listing.Full, both, e.contactsOut(ctx))
+	entries := ready(listing.Contacts)
+	out := e.contactsOut(ctx)
+	gone, seen := c.round(entries, listing.Full, both, out)
 	if res.failed == 0 {
-		if err := e.Store.SetCursor(ctx, person, Contacts, name, listing.Cursor); err != nil {
+		cursor = listing.Cursor
+		if err := e.Store.SetCursor(ctx, person, Contacts, name, cursor); err != nil {
 			return res, err
 		}
+	}
+	if both {
+		e.settle(ctx, person, Contacts, before, answer, []removals{{c: c, out: out, gone: gone, cursor: cursor, all: func() ([]entry, error) {
+			if listing.Full {
+				return entries, nil
+			}
+			token, err := acc.token(ctx)
+			if err != nil {
+				return nil, err
+			}
+			everything, err := e.Driver.People(ctx, token, "")
+			if err != nil {
+				return nil, err
+			}
+			return ready(everything.Contacts), nil
+		}}}, seen, res)
 	}
 	res.items = len(c.pairs)
 	return res, nil
