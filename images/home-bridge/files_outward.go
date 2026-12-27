@@ -31,6 +31,8 @@ import (
 //     removed there and goes to the service's trash: a file while it is
 //     still the version the pair says, a folder once it is empty there.
 //     Otherwise the service's side stays, and comes back into the home.
+//     Where a round would send many of these, the brake holds them back
+//     until the person says what becomes of them (brake.go).
 //
 // A copy of a document the service converts on the way is never sent, a
 // file over the limit neither. Names the bridge would not write itself
@@ -114,14 +116,135 @@ func (m *mirror) outward() {
 		}
 		return gone[i].Href < gone[j].Href
 	})
+	// Of what is gone, the deletions that would be sent are the brake's to
+	// decide on, all at once. The rest is not sent whatever it says.
+	var leaving []*Pair
+	sending := map[string]bool{}
 	for _, p := range gone {
 		if m.ctx.Err() != nil {
 			return
 		}
-		if !arrived[p.ID] && m.pairs[p.ID] == p {
+		if arrived[p.ID] || m.pairs[p.ID] != p {
+			continue
+		}
+		if m.leaves(p, sending) {
+			sending[p.ID] = true
+			leaving = append(leaving, p)
+			continue
+		}
+		m.trash(p)
+	}
+	keys := make([]string, 0, len(leaving))
+	for _, p := range leaving {
+		keys = append(keys, p.ID)
+	}
+	switch what, token := m.e.brake(m.ctx, m.person, Files, keys, m.before, m.answer, true); what {
+	case holdThem:
+		m.res.braked = &Held{Count: len(leaving), Token: token}
+	case restoreThem:
+		m.restore(leaving)
+	default:
+		for _, p := range leaving {
+			if m.ctx.Err() != nil {
+				return
+			}
 			m.trash(p)
 		}
 	}
+}
+
+// leaves reports whether a pair left with nothing in the home is one the
+// round would move to the service's trash. sending are the pairs it said so
+// of already: what is in a folder is asked before the folder, which leaves
+// only once everything in it does.
+func (m *mirror) leaves(p *Pair, sending map[string]bool) bool {
+	if m.unsettled(p) || p.OneWay {
+		return false
+	}
+	if p.Folder {
+		for _, q := range m.pairs {
+			if under(q.Href, p.Href) && !sending[q.ID] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// restore brings back into the home what was removed there: the person's
+// answer to deletions the brake held. Nothing is taken away at the service.
+//
+// The mirror first lets go of every one of them and forgets how far the
+// drive was read. Whatever happens from there on, none of them is taken for
+// removed here again; and a file that does not come back now, or a round
+// that is cut short, leaves a drive the next round reads whole, which brings
+// what is missing as new.
+func (m *mirror) restore(pairs []*Pair) {
+	if err := m.e.Store.SetCursor(m.ctx, m.person, Files, "", ""); err != nil {
+		// Nothing was let go of: the next round finds the same set, and the
+		// same answer.
+		m.fail("the files removed here were not brought back", m.folder, err)
+		return
+	}
+	for _, p := range pairs {
+		if err := m.unpair(p); err != nil {
+			m.fail("a pair was not dropped", p.ID, err)
+		}
+	}
+	// A folder comes before what is in it. No folder is taken for being
+	// there: the ones removed are among those the round knew.
+	sort.Slice(pairs, func(i, j int) bool { return pairs[i].Href < pairs[j].Href })
+	m.made = map[string]bool{}
+	for _, p := range pairs {
+		if err := m.ctx.Err(); err != nil {
+			m.fail("the files removed here were not all brought back", p.ID, err)
+			return
+		}
+		m.bringBack(p)
+	}
+}
+
+// bringBack puts one item the mirror let go of back at its place in the
+// home, from the service, and pairs it again. A file the service does not
+// give out, or one over the limit, is counted as such and stays let go of.
+func (m *mirror) bringBack(p *Pair) {
+	if p.Folder {
+		if err := m.mkdirs(p.Href); err != nil {
+			m.fail("a folder removed here was not made again", p.ID, err)
+			return
+		}
+		m.pairs[p.ID] = p
+		m.held[p.Href] = p.ID
+		if err := m.e.Store.Save(m.ctx, *p); err != nil {
+			m.fail("a pair was not kept", p.ID, err)
+		}
+		return
+	}
+	it := FileItem{ID: p.ID, Name: p.Name, Parent: p.Parent, Stamp: p.Stamp, Size: -1}
+	target := m.url(p.Href)
+	etag, err := m.transfer(it, target, "", true)
+	if errors.Is(err, errNoParent) {
+		if err = m.mkdirs(path.Dir(p.Href)); err == nil {
+			etag, err = m.transfer(it, target, "", true)
+		}
+	}
+	switch {
+	case errors.Is(err, errTooLarge):
+		m.res.tooLarge++
+		return
+	case errors.Is(err, errUnavailable):
+		m.res.unavailable++
+		return
+	case err != nil:
+		m.fail("a file removed here was not brought back", p.ID, err)
+		return
+	}
+	if etag == "" {
+		if st, err := m.dav.stat(m.ctx, target); err == nil {
+			etag = st.ETag
+		}
+	}
+	m.keep(it, p.Href, etag)
 }
 
 // walk reads the mirror's folder at the home, all of it, by path.

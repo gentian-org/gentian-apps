@@ -66,8 +66,24 @@ database:
   # Ignored where existingSecret is set.
   url: ""
 
-# The pause between rounds; at least 1m.
+# The pause between rounds: a duration such as 15m or 1h, at least 1m. A
+# round brings every linked person's things once; what changes on either
+# side is on the other after the next round at the latest.
 interval: 15m
+
+# The brake on many deletions. Where a kind goes both ways, what a person
+# removes in the home goes to the trash at the outside service. A round that
+# would send many such deletions for one person and kind holds all of them
+# back and asks the person, who confirms them or has the items brought back
+# (under Connections). The brake takes hold where the deletions are more
+# than minItems and more than percent of what the bridge keeps in step of
+# that kind for the person.
+brake:
+  # 1 to 100; 0 switches the brake off.
+  percent: 25
+  # Up to this many deletions in a round are sent without asking, whatever
+  # share they are. Zero or more.
+  minItems: 10
 
 # The folder in each person's home the files land in. Empty: OneDrive for
 # microsoft, Google Drive for google.

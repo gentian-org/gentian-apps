@@ -52,6 +52,9 @@ type mirror struct {
 	state map[string]int
 	made  map[string]bool // folders known to be there
 	res   *result
+
+	before int        // how many pairs the mirror held when the round began
+	answer HeldAnswer // the person's answer to deletions held back
 }
 
 const (
@@ -75,7 +78,7 @@ func (m *mirror) fail(what string, id string, err error) {
 }
 
 // syncFiles brings a person's files.
-func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav *DAV, both bool) (*result, error) {
+func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav *DAV, both bool, answer HeldAnswer) (*result, error) {
 	folder := safeFolder(e.FilesFolder)
 	if folder == "" {
 		folder = safeFolder(e.Driver.FilesFolder())
@@ -88,7 +91,7 @@ func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav 
 		e: e, ctx: ctx, person: person, acc: acc, dav: dav, root: root, folder: folder,
 		pairs: map[string]*Pair{}, batch: map[string]FileItem{}, held: map[string]string{},
 		want: map[string]string{}, taken: map[string]string{}, state: map[string]int{},
-		made: map[string]bool{}, res: &result{},
+		made: map[string]bool{}, res: &result{}, answer: answer,
 	}
 	// Both ways, a folder that is gone from the home is not a wish to have
 	// everything in it removed at the service: the mirror starts over, and
@@ -125,6 +128,7 @@ func (e *Engine) syncFiles(ctx context.Context, person string, acc *access, dav 
 	if err != nil {
 		return nil, err
 	}
+	m.before = len(stored)
 	for i := range stored {
 		p := stored[i]
 		m.pairs[p.ID] = &p

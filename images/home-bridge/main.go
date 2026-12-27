@@ -86,6 +86,7 @@ func run(log *slog.Logger) error {
 		Client:       inside,
 		Log:          log,
 	}
+	engine.BrakePercent, engine.BrakeMinItems = cfg.BrakePercent, cfg.BrakeMinItems
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -97,7 +98,7 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	log.Info("the home bridge started", "driver", cfg.Driver, "tenant", cfg.Tenant, "kinds", on, "interval", cfg.Interval.String(), "version", os.Getenv("VERSION"))
+	log.Info("the home bridge started", "driver", cfg.Driver, "tenant", cfg.Tenant, "kinds", on, "interval", cfg.Interval.String(), "brakePercent", cfg.BrakePercent, "brakeMinItems", cfg.BrakeMinItems, "version", os.Getenv("VERSION"))
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
 	for {

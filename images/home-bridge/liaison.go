@@ -38,6 +38,9 @@ type Credential struct {
 	// Both are the kinds the workspace set to go both ways: what changes
 	// in the home is written back to the outside service too.
 	Both []Kind
+	// Held is what the person answered to deletions a round held back, by
+	// kind (brake.go).
+	Held map[Kind]HeldAnswer
 }
 
 // both reports whether the workspace set a kind to go both ways.
@@ -57,6 +60,9 @@ type KindReport struct {
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail"`
 	Items  int    `json:"items"`
+	// Held is set where the round held deletions back: how many, and the
+	// token the person's answer names them by.
+	Held *Held `json:"held,omitempty"`
 }
 
 func (l *Liaison) post(ctx context.Context, path string, body any) (*http.Response, error) {
@@ -97,6 +103,10 @@ func (l *Liaison) Credential(ctx context.Context, person string) (Credential, er
 		ExpiresAt  int64    `json:"expires_at"`
 		Scopes     []string `json:"scopes"`
 		Both       []string `json:"both"`
+		Held       map[string]struct {
+			Token  string `json:"token"`
+			Answer string `json:"answer"`
+		} `json:"held"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&answer); err != nil || answer.Credential == "" {
 		return Credential{}, errors.New("the liaison answered with no credential")
@@ -115,6 +125,20 @@ func (l *Liaison) Credential(ctx context.Context, person string) (Credential, er
 		case Files, Calendars, Contacts:
 			c.Both = append(c.Both, kind)
 		}
+	}
+	// An answer that names no token, or is neither of the two, is none.
+	for k, a := range answer.Held {
+		kind := Kind(strings.ToLower(strings.TrimSpace(k)))
+		if kind != Files && kind != Calendars && kind != Contacts {
+			continue
+		}
+		if a.Token == "" || (a.Answer != answerRelease && a.Answer != answerRestore) {
+			continue
+		}
+		if c.Held == nil {
+			c.Held = map[Kind]HeldAnswer{}
+		}
+		c.Held[kind] = HeldAnswer{Token: a.Token, Answer: a.Answer}
 	}
 	return c, nil
 }
