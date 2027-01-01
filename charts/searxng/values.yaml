@@ -18,18 +18,31 @@ port: 8080
 # without one. Required.
 secret: ""
 
-# The search engines asked, by SearXNG's names. Each is reached at a host of
-# its own, and an engine whose host the installation may not reach gives no
-# results:
+# The search engines asked, by SearXNG's names, each with a switch. Each is
+# reached at a host of its own, and an engine whose host the installation may
+# not reach gives no results:
 #   duckduckgo  html.duckduckgo.com
 #   yahoo       search.yahoo.com, for a search that names no region
 #   brave       search.brave.com
-engines: [duckduckgo, brave, yahoo]
+# With every switch off a search finds nothing.
+engines:
+  duckduckgo: true
+  brave: true
+  yahoo: true
+
+# What the engines are asked to leave out: none, moderate or strict. It holds
+# for every search; a caller that asks for another level gets this one.
+safeSearch: moderate
+
+# The language results are preferred in. auto leaves it to the caller, and
+# where the caller names none to the words searched for. A language, such as
+# de, holds for every search, whatever the caller asks for.
+language: auto
 
 # A key for the Brave Search API, where the installation has one. With it
 # Brave is asked through its API, at api.search.brave.com, which does not
 # limit a client the way its web page does, and its web page is no longer
-# read. Empty, nothing changes.
+# read. Empty, nothing changes. With Brave switched off it is not used.
 braveApiKey: ""
 
 # Seconds an engine may take. One that takes longer is left out of the answer.
