@@ -57,8 +57,7 @@ jobs:
           ref: develop
           token: ${{ steps.app.outputs.token }}
 
-      # The alerts belong to develop as it was scanned; the script switches
-      # to the pull request's branch when it opens one.
+      # The alerts belong to develop as it was scanned.
       - name: The commit scanned
         id: scanned
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -95,6 +94,15 @@ jobs:
           export GIT_AUTHOR_EMAIL="${id}+${SLUG}[bot]@users.noreply.github.com"
           export GIT_COMMITTER_EMAIL="${GIT_AUTHOR_EMAIL}"
           python3 scripts/upstream.py security --apps "${APPS}" --sarif "${RUNNER_TEMP}/upstream.sarif" --pull-request
+
+      # The upload names the commit the checkout stands on, whatever its sha
+      # input says, and the script may have left it on a commit of the pull
+      # request's branch that was never pushed.
+      - name: Back to the commit scanned
+        if: always() && (steps.findings.outcome == 'success' || steps.findings.outcome == 'failure')
+        env:
+          SHA: ${{ steps.scanned.outputs.sha }}
+        run: git checkout --force --detach "${SHA}"
 
       # Also when a source could not be read: what was read is uploaded.
       - name: Upload the findings
