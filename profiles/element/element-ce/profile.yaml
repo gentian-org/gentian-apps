@@ -29,7 +29,7 @@ spec:
   classes:
     - app
   trustTier: experimental
-  version: "0.5.6-dev"
+  version: "0.5.7-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum. The chart
   # is installed from our mirror of it (charts/element-web/UPSTREAM).
@@ -48,7 +48,7 @@ spec:
     chart:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: "element-web"
-      version: "1.4.48"
+      version: "1.4.49"
 
     extraValues:
       # The Service the web entry routes to: element-ce:8080.

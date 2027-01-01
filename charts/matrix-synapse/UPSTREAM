@@ -4,5 +4,5 @@
 # install the mirror. scripts/upstream.py moves the version and the checksum.
 CHART_REPOSITORY=https://ananace.gitlab.io/charts
 CHART_NAME=matrix-synapse
-CHART_VERSION=3.12.30
-CHART_SHA256=3a39f859d2c827aafd7027593450a979290be2375366f2d96c884868f586c54f
+CHART_VERSION=3.12.45
+CHART_SHA256=079354350145830cd807098e7fbf2ce8590337a4fbc0ed1c8f0ad71b450e2b0b
