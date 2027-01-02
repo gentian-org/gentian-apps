@@ -133,6 +133,14 @@ function chartRuntime() {
         assert.ok(doc, `the chart renders no ${kind} ${component}`);
         return { pod: doc.spec.template, container: doc.spec.template.spec.containers[0] };
     };
+    // What docker is to run for a container of a pod: the image, then the
+    // chart's command in place of the image's entry point, then its args.
+    const invocation = (c) => [
+        ...(c.command ? ['--entrypoint', c.command[0]] : []),
+        c.image,
+        ...(c.command ? c.command.slice(1) : []),
+        ...(c.args || []),
+    ];
     const environment = ({ container: c }) => {
         const env = {};
         for (const from of c.envFrom || []) Object.assign(env, secrets[from.secretRef.name]);
@@ -157,11 +165,17 @@ function chartRuntime() {
     const seeder = docs.find((d) => d.kind === 'Job');
     assert.ok(seeder, 'the chart renders no seeder job');
     const seed = { pod: seeder.spec.template, container: seeder.spec.template.spec.containers[0] };
+    // The seeder's init containers, in the chart's order: the migration is
+    // one of them, and the seeder's own command leaves it out.
+    const inits = (seeder.spec.template.spec.initContainers || []).map((c) => {
+        const one = { pod: seeder.spec.template, container: c };
+        return { name: c.name, env: environment(one), confinement: confinement(one), invocation: invocation(c) };
+    });
     return {
         image: web.container.image,
         labels: web.pod.metadata.labels,
         web: { env: environment(web), args: web.container.args, confinement: confinement(web) },
-        seeder: { env: environment(seed), args: seed.container.args, confinement: confinement(seed), annotations: seeder.metadata.annotations || {} },
+        seeder: { env: environment(seed), args: seed.container.args, confinement: confinement(seed), annotations: seeder.metadata.annotations || {}, inits },
     };
 }
 
@@ -177,7 +191,7 @@ before(async () => {
     for (const person of [ANNA, BEN, CARLA, ERIK, SEEDED]) await setup.setAppAdmin(kc, REALM, person.email, false);
     for (const name of Object.values(names)) setup.removeSidecar(name);
     setup.docker('run', '-d', '--name', names.pg, '--network', setup.NETWORK,
-        '-e', `POSTGRES_USER=${DB.user}`, '-e', `POSTGRES_PASSWORD=${DB.password}`, '-e', `POSTGRES_DB=${DB.name}`, 'postgres:16-alpine');
+        '-e', `POSTGRES_USER=${DB.user}`, '-e', `POSTGRES_PASSWORD=${DB.password}`, '-e', `POSTGRES_DB=${DB.name}`, 'postgres:17-alpine');
     // Under the name the profile gives its cache.
     setup.docker('run', '-d', '--name', names.cache, '--network', setup.NETWORK, '--network-alias', 'memcached', 'memcached:1.6-alpine');
     setup.docker('run', '-d', '--name', names.s3, '--network', setup.NETWORK,
@@ -185,7 +199,13 @@ before(async () => {
     await setup.waitFor('the object store', async () => setup.tryDocker('exec', names.s3, 'sh', '-c', `ls /bitnami/minio/data/${S3.bucket} >/dev/null 2>&1 && echo there`) === 'there', 90);
     await setup.waitFor('PostgreSQL', async () => setup.tryDocker('exec', names.pg, 'pg_isready', '-U', DB.user) !== '', 60);
     // The chart's seeder job, then its web pod: the same image, each with the
-    // environment and the command the chart gives it.
+    // environment and the command the chart gives it. The job's init
+    // containers run first, one after the other as in a pod; each has its own
+    // temporary directories here, where a pod's containers share them.
+    for (const init of chart.seeder.inits) {
+        execFileSync('docker', ['run', '--rm', '--name', `${names.seeder}-${init.name}`, '--network', setup.NETWORK, ...init.confinement, ...envArgs(init.env), ...init.invocation],
+            { stdio: 'ignore', timeout: 15 * 60 * 1000 });
+    }
     execFileSync('docker', ['run', '--name', names.seeder, '--network', setup.NETWORK, ...chart.seeder.confinement, ...envArgs(chart.seeder.env), chart.image, ...chart.seeder.args],
         { stdio: 'ignore', timeout: 15 * 60 * 1000 });
     setup.docker('run', '-d', '--name', names.app, '--network', setup.NETWORK, '-p', '127.0.0.1::8080',
@@ -293,6 +313,11 @@ test('the first person to open OpenProject is in, as an ordinary account', async
     assert.equal(me.user.login, ANNA.email);
     assert.equal(me.user.name, ANNA.name);
     assert.deepEqual(account(ANNA), { status: 1, admin: false });
+    // The invitation OpenProject made for the new account is withdrawn: no
+    // link is left to follow, and no mail waits to be sent.
+    assert.equal(psql("select count(*) from tokens where type = 'Token::Invitation'"), '0');
+    assert.equal(psql("select count(*) from good_jobs where job_class in ('Mails::InvitationJob', 'ActionMailer::MailDeliveryJob') and performed_at is null"), '0');
+    assert.doesNotMatch(setup.logsOf(names.sidecar), /invitation-mail-not-withdrawn/);
 });
 
 test('a session that is used keeps the lifetime the sidecar gave its cookie', async () => {
