@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # ComponentProfile — OpenProject, community edition (per-tenant project management)
 #
-# Source chart: https://charts.openproject.org/ openproject 15.0.5
+# Source chart: https://charts.openproject.org/ openproject 12.0.0
 #   The chart puts commonLabels on its pods and takes no podLabels, so the
 #   platform's two labels are set as commonLabels below.
 #   Image: docker.io/openproject/openproject, one fixed version.
@@ -111,9 +111,9 @@ spec:
       image:
         registry: "docker.io"
         repository: "openproject/openproject"
-        # One version, not the moving 18-slim: the sign-in handler was run
+        # One version, not the moving 16-slim: the sign-in handler was run
         # against exactly this one (customizations/sign-in-sidecar.yaml).
-        tag: "18.0.3-slim"
+        tag: "16.6.10-slim"
         imagePullPolicy: "IfNotPresent"
 
       dbInit:
@@ -265,6 +265,17 @@ spec:
       # tenant's apps share. Four threads per process are plenty for one
       # tenant.
         OPENPROJECT_WEB_MAX__THREADS: "4"
+      # The root file system is read-only; /tmp and /app/tmp are the chart's
+      # per-pod volumes (useTmpVolumes). Ruby takes a temporary directory
+      # only if it is not world-writable or has the sticky bit, and a storage
+      # class that ignores fsGroup (microk8s-hostpath) makes those volumes
+      # world-writable without it: the seeder then fails with "could not find
+      # a temporary directory" and the web pod waits for it forever. Every
+      # OpenProject process starts from a bash script, and bash expands
+      # BASH_ENV before reading it: the expansion makes a directory only the
+      # app's user can write, and TMPDIR points Ruby there.
+        BASH_ENV: "$(mkdir -p -m 0700 /tmp/openproject)"
+        TMPDIR: "/tmp/openproject"
         OPENPROJECT_LOGIN__REQUIRED: "true"
       # Nobody signs in to OpenProject with a password: its own form answers
       # 404, and with it go registering and resetting a password. People come

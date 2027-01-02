@@ -17,8 +17,8 @@ spec:
   target:
     family: openproject
     profile: openproject-ce
-    appVersion: "18.0.3"
-    chartVersion: "15.0.5"
+    appVersion: "16.6.10"
+    chartVersion: "12.0.0"
 
   rung: L2
   scope: profile
@@ -70,7 +70,7 @@ spec:
     off have changed. The question under licensing is to be answered before this
     record's review date, not at it.
   upgradeRisk: high
-  testedAgainst: ["18.0.3"]
+  testedAgainst: ["16.6.10"]
 
   security:
     macWaivers: []
