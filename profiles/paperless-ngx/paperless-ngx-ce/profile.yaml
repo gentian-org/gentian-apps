@@ -70,7 +70,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.11-dev"
+  version: "0.5.12-dev"
   # Where the app comes from upstream (gentian-os#1881): scripts/upstream.py
   # proposes each release once it is a week old, with its checksum.
   upstream:
@@ -277,7 +277,7 @@ spec:
     # needs is in the chart's environment Secret (envFrom), under the names
     # the chart gives Paperless itself.
     postInstall:
-      image: ghcr.io/gentian-org/paperless-ngx:3.3.3-gentian1
+      image: ghcr.io/gentian-org/paperless-ngx:develop-89d9812
       envFrom:
         - paperless-ngx-ce-env
       script: |
@@ -422,7 +422,7 @@ spec:
       # never touched.
       syncJob:
         # The app's own image, as for postInstall above.
-        image: ghcr.io/gentian-org/paperless-ngx:3.3.3-gentian1
+        image: ghcr.io/gentian-org/paperless-ngx:develop-89d9812
         # Bound key by key, not envFrom: the Secret's keys are hyphenated and
         # Kubernetes drops those from envFrom without a word.
         env:
