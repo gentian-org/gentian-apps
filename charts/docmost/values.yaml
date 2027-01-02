@@ -8,10 +8,10 @@ image:
   # raw-manifest only), so this is a first-party Gentian chart wrapping the
   # unmodified image — see profiles/docmost/docmost-ce/profile.yaml header.
   repository: docker.io/docmost/docmost
-  tag: "0.98.2"
+  tag: "0.99.0"
   # The digest of that tag, which the pod pulls by: a tag moved upstream
   # changes nothing here.
-  digest: "sha256:a1cb9a3350daeed0929217df75801962f60ad6552f471f03184eb1e5e5a438e5"
+  digest: "sha256:5163358dfee6f25dbd87e98029b114d2d6d381bad3fe1f01283a27cebfded997"
   pullPolicy: IfNotPresent
 
 appUrl: ""

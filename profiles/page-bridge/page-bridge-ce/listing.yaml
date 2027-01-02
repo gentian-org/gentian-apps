@@ -1,0 +1,51 @@
+# What the App Store says about the page bridge. A store keeps listings in its
+# own database, written by its editors; this file is the record of what was
+# written there, in English, and what a store's import reads from a checkout.
+#
+# The tile (assets/tile.svg) is drawn here: a page under a magnifying glass,
+# on the light rounded square the store's other entries have.
+displayName: Web Search and Pages
+edition: ce
+family: page-bridge
+author: Gentian OS
+license: AGPL-3.0-or-later
+summary: >-
+  Lets the apps and agents of your workspace search the web and read the pages a search found, without sending who asked.
+description: |-
+  The page bridge connects your workspace to the public web. AI Chat and other apps search through it and read the pages a search returned, and so do your agents and AI assistants, with two tools: search the web, and read a page.
+
+  ## What it does
+
+  - **Web search.** A search is sent to DuckDuckGo, Brave Search and Yahoo, and the results come back as titles, addresses and short excerpts.
+  - **Reading pages.** The bridge fetches a public page and returns its text. It opens only an address that a search made through it returned in the last six hours, so an address that a person pastes or that a page names is not read.
+  - **For apps and for agents.** Apps use it once an administrator grants it to them. Agents and AI assistants use its tools for the people who hold a position that was given the bridge.
+
+  ## What leaves your cluster
+
+  - The words searched for, to the search engines. Nothing that says who asked is sent.
+  - One request for each page read, to the site the address names. The site sees your cluster's address and which page was asked for; no cookie, sign-in or referrer is sent.
+
+  Do not put personal or confidential data in a search.
+
+  ## What you decide
+
+  - **Approval.** Nothing is carried until your workspace's perimeter approver has approved the bridge's access to the outside and each of its three ways: search for apps, pages for apps, and the tools for agents.
+  - **Settings.** Safe search, a fixed language for results, and which of the search engines are asked.
+  - **A Brave Search API key, if you have one.** Without a key the bridge reads the search engines' web pages, which answer only a few searches in a row. With a key, Brave is asked through its API under your key.
+
+  ## Good to know
+
+  Install either this bridge or Web Search, not both. Web Search searches only; this one also reads pages. The bridge has no accounts and keeps nothing: what it remembers of recent searches is gone when it restarts.
+
+  It is built on SearXNG, the open-source metasearch engine.
+categories: [ai, automation]
+keywords: [web search, search, pages, SearXNG, AI Chat, agents, MCP, DuckDuckGo, Brave, Yahoo]
+links:
+  - rel: homepage
+    label: SearXNG
+    url: https://docs.searxng.org/
+  - rel: source
+    label: Source code
+    url: https://github.com/gentian-org/gentian-apps/tree/main/images/search-bridge
+tile:
+  image: assets/tile.svg

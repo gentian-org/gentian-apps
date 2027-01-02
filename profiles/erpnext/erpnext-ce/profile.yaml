@@ -77,7 +77,7 @@ spec:
   classes:
     - app
   trustTier: certified
-  version: "0.5.8-dev"
+  version: "0.5.9-dev"
   upstream:
     - name: erpnext
       source: oci
@@ -283,7 +283,7 @@ spec:
       syncJob:
         # The image the chart runs (its values' image.tag and image.digest);
         # scripts/upstream.py moves this copy with that pin.
-        image: docker.io/frappe/erpnext:v16.64.0@sha256:12344f66d69c50183c6873a2cd0a20f0377b9e3945fde724e958a3ee43cb0fde
+        image: docker.io/frappe/erpnext:v16.64.2@sha256:fe348cace65fb7d28a0b774d7df57007cec03d2ab3056ffd6c9907af00fb7de6
         env:
           - name: ADMIN_API_KEY
             secretKeyRef:

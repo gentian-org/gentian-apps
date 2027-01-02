@@ -54,6 +54,9 @@
 # The rule for pages is the pod's, so SearXNG could use it too. It asks the
 # engines it is set up with and nothing else.
 #
+# The tenant's administrator switches a search engine off in the settings
+# below, and sets safe search and the language there.
+#
 # With a key for the Brave Search API, which the tenant's administrator may
 # give it, Brave is asked through that API and its web page is no longer
 # read. A search then reaches Brave under the tenant's key, which says whose
@@ -78,7 +81,7 @@ spec:
   classes:
     - bridge
   trustTier: certified
-  version: "0.1.0-dev"
+  version: "0.2.0-dev"
   launch: none
   package:
     # Requests per tenant size, merged over extraValues: small is what the
@@ -99,7 +102,7 @@ spec:
       repository: "oci://ghcr.io/gentian-org/charts"
       name: searxng
       # On develop a -develop.<sha7> build of the chart (docs/releasing.md).
-      version: "0.4.0-develop.2947377"
+      version: "0.5.0-develop.56840e6"
 
     extraValues:
       fullnameOverride: "page-bridge-ce"
@@ -201,6 +204,52 @@ spec:
           - key: api_key
             valuePath: braveApiKey
             format: token
+
+  # What the tenant's administrator sets on the install, in the Admin Console.
+  settings:
+    - name: safe-search
+      displayName: "Safe search"
+      description: "What the search engines are asked to leave out of the results. It holds for every search, whichever app or agent asks."
+      type: choice
+      default: "moderate"
+      valuePath: safeSearch
+      options:
+        - {value: "none", displayName: "Off"}
+        - {value: "moderate", displayName: "Moderate"}
+        - {value: "strict", displayName: "Strict"}
+    - name: language
+      displayName: "Language of the results"
+      description: "The language results are preferred in. Left to the app or agent, each search names its own or none. A language chosen here holds for every search, whatever the app or agent asks for; Yahoo then answers fewer searches."
+      type: choice
+      default: "auto"
+      valuePath: language
+      options:
+        - {value: "auto", displayName: "Left to the app or agent"}
+        - {value: "en", displayName: "English"}
+        - {value: "de", displayName: "German"}
+        - {value: "fr", displayName: "French"}
+        - {value: "it", displayName: "Italian"}
+        - {value: "es", displayName: "Spanish"}
+        - {value: "pt", displayName: "Portuguese"}
+        - {value: "nl", displayName: "Dutch"}
+    - name: duckduckgo
+      displayName: "Ask DuckDuckGo"
+      description: "Off, no search is sent to DuckDuckGo. With every search engine off a search finds nothing."
+      type: boolean
+      default: "true"
+      valuePath: engines.duckduckgo
+    - name: brave
+      displayName: "Ask Brave Search"
+      description: "Off, no search is sent to Brave Search, and a Brave Search API key is not used. With every search engine off a search finds nothing."
+      type: boolean
+      default: "true"
+      valuePath: engines.brave
+    - name: yahoo
+      displayName: "Ask Yahoo"
+      description: "Off, no search is sent to Yahoo. With every search engine off a search finds nothing."
+      type: boolean
+      default: "true"
+      valuePath: engines.yahoo
 
   # Not characterized against the customization ladder.
   customization:
