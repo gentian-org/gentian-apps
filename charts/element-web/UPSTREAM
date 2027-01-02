@@ -4,5 +4,5 @@
 # install the mirror. scripts/upstream.py moves the version and the checksum.
 CHART_REPOSITORY=https://ananace.gitlab.io/charts
 CHART_NAME=element-web
-CHART_VERSION=1.4.48
-CHART_SHA256=9d66baf9a85067d7078b7bd530f8edf902d6ca0d3f565a82e9af3946824b7d3e
+CHART_VERSION=1.4.49
+CHART_SHA256=f769fb9ce6ad12d26ddb558f0ad473984b48dc8cc8a1d3f17a08ef95cae51515
