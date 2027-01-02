@@ -226,7 +226,7 @@ npm ci && npm test                 # the checks above, against responses signed 
 docker build -t sso-sidecar:e2e .  # then, with docker, against the real things:
 node --test e2e/sidecar.e2e.js       # Keycloak 26.8.0, at the three kinds of address an app has; sign-in and sign-out
 node --test e2e/docmost.e2e.js       # + Docmost 0.95.0, with the profile's handler and its post-install job
-node --test e2e/openproject.e2e.js   # + OpenProject 16.6.10, started as its chart starts it with the profile's values
+node --test e2e/openproject.e2e.js   # + OpenProject 18.0.3, started as its chart starts it with the profile's values
 ```
 
 Each app's run signs a person out at Keycloak and shows what became of the app's session: ended

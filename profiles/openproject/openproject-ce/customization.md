@@ -63,7 +63,7 @@ load of `/login` to the sign-in; the person lands on OpenProject's front page.
 
 ### What the handler does
 
-Checked against the source in `docker.io/openproject/openproject:16.6.10-slim`, and run against
+Checked against the source in `docker.io/openproject/openproject:18.0.3-slim`, and run against
 that container, started with this profile's values as the chart starts it
 (`images/gentian-sidecar-sso-saml/e2e/openproject.e2e.js`):
 
@@ -73,7 +73,7 @@ that container, started with this profile's values as the chart starts it
 | Who administers OpenProject | `PATCH /api/v3/users/<id>` with `admin` true or false, as the same service account, when the account is not what the app's `admin` role says it should be | yes — except taking the flag from the last active administrator, which OpenProject refuses and the handler writes (see "Who administers OpenProject") |
 | The password that call demands | a random value, then its row in `user_passwords` deleted | no — the row is deleted in the database |
 | An account somebody invited the person's address to | its status set from invited to active, with the name the platform knows the person by | no — written to `users`; OpenProject's own way is a form that sets a password |
-| A "stay signed in" token for the account | a row in `tokens` (`Token::AutoLogin`), its value stored as OpenProject stores one: SHA-256 of the value and `secret_key_base` (`app/models/token/hashed_token.rb`) | no — the row is written; the token itself is OpenProject's own feature |
+| A "stay signed in" token for the account | a row in `tokens` (`Token::AutoLogin`), its value stored in the older of the two forms OpenProject reads: SHA-256 of the value and `secret_key_base`. OpenProject finds the token by it and rewrites the value in its own form, an HMAC with a secret it keeps in its settings (`app/models/token/hashed_token.rb`) | no — the row is written; the token itself is OpenProject's own feature |
 | The session | `GET /login` inside the cluster with the token as the cookie `autologin`: OpenProject signs the account in, answers with its session cookie and links the session to the token (`app/controllers/concerns/accounts/current_user.rb`, `app/services/users/login_service.rb`) | yes — OpenProject makes its own session. No cookie is forged |
 | The token, afterwards | its stored value is replaced, so the value opens nothing again; the handler then reads back that the session is this person's and came from this token | — |
 | An account locked in OpenProject, or waiting for approval | refused | — |
