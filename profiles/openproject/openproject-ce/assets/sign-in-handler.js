@@ -13,7 +13,8 @@
 //
 //   1. the person's account, if they have none: OpenProject's own interface
 //      for making one (POST /api/v3/users), called inside the cluster as the
-//      service account the profile configures. An ordinary account.
+//      service account the profile configures. An ordinary account, made as
+//      an invited one and made the person's at once.
 //   1a. who administers OpenProject: the person the sidecar says holds the
 //      platform's App Admin role is made an administrator, and a person it
 //      does not say so of is made an ordinary account again -- both through
@@ -40,9 +41,10 @@
 // has run out. OpenProject reads a session from its database on every
 // request, so the cookie is nobody's from then on.
 //
-// Nobody has a password. OpenProject's interface demands one for a new
-// account, so a random value is given and its stored hash is deleted again at
-// once; the profile switches password sign-in off altogether.
+// Nobody has a password: the profile switches password sign-in off
+// altogether, and OpenProject then takes none for a new account. The account
+// is made as an invited one and becomes the person's at once; the invitation
+// OpenProject queues for it is withdrawn.
 //
 // What it is given (see the profile's requires.services.identity.sidecar):
 //   DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD   OpenProject's own database
@@ -159,18 +161,36 @@ async function settleAdministrator(user, person, origin) {
 
 async function createUser(person, origin) {
     const { firstName, lastName } = names(person);
-    // Random, given to nobody, and deleted again below. The four characters
-    // at the end are there for whatever rules the installation has set for a
-    // password.
-    const password = crypto.randomBytes(32).toString('base64url') + 'aZ9!';
+    // Invited, not active: with password sign-in switched off OpenProject
+    // takes no password for an account, and no active account without one.
+    // onLogin then makes the invited account the person's, as it does for
+    // one somebody in OpenProject invited them to.
     const res = await app('POST', '/api/v3/users', origin, {
         headers: serviceAccount(),
-        json: { login: person.email, email: person.email, firstName, lastName, status: 'active', password },
+        json: { login: person.email, email: person.email, firstName, lastName, status: 'invited' },
     });
     const user = await findUser(person.email);
     if (!user || user.ambiguous) throw new Error(`creating the account answered ${res.status}`);
-    await pool.query('delete from user_passwords where user_id = $1', [user.id]);
-    return user;
+    return { ...user, mailWithdrawn: await withdrawInvitation(user.id) };
+}
+
+// OpenProject invites an account it makes as invited: a token for a link,
+// and a mail with that link, queued for its background worker
+// (config/initializers/user_invitation.rb). Nobody is to follow the link, so
+// the token goes, and the mail with it while it still waits: the queued job
+// that would write it, or the one that would send it. Either names the token
+// and fails without it. Answers whether the mail was still waiting.
+async function withdrawInvitation(userId) {
+    const tokens = await pool.query("delete from tokens where user_id = $1 and type = 'Token::Invitation' returning id", [userId]);
+    let waiting = tokens.rows.length > 0;
+    for (const { id } of tokens.rows) {
+        const token = `gid://open-project/Token::Invitation/${id}`;
+        const jobs = await pool.query(
+            "delete from good_jobs where performed_at is null and job_class in ('Mails::InvitationJob', 'ActionMailer::MailDeliveryJob') " +
+            'and position($1 in serialized_params::text) > 0', [`"${token}"`]);
+        if (jobs.rowCount === 0) waiting = false;
+    }
+    return waiting;
 }
 
 // One account is made once, however many sign-ins of the same person arrive
@@ -259,6 +279,9 @@ module.exports = {
 
         let user = await ensureUser(person, ctx.origin);
         if (!user || user.ambiguous) return { refuse: true };
+        // The worker was quicker than this handler: the person may get an
+        // invitation whose link opens nothing.
+        if (user.mailWithdrawn === false) ctx.log('invitation-mail-not-withdrawn');
         if (user.status === INVITED && await acceptInvitation(user, person)) user = { ...user, status: ACTIVE };
         // An account locked in OpenProject stays locked, and one that waits
         // for an administrator's approval goes on waiting.

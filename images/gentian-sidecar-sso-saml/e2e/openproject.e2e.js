@@ -313,6 +313,11 @@ test('the first person to open OpenProject is in, as an ordinary account', async
     assert.equal(me.user.login, ANNA.email);
     assert.equal(me.user.name, ANNA.name);
     assert.deepEqual(account(ANNA), { status: 1, admin: false });
+    // The invitation OpenProject made for the new account is withdrawn: no
+    // link is left to follow, and no mail waits to be sent.
+    assert.equal(psql("select count(*) from tokens where type = 'Token::Invitation'"), '0');
+    assert.equal(psql("select count(*) from good_jobs where job_class in ('Mails::InvitationJob', 'ActionMailer::MailDeliveryJob') and performed_at is null"), '0');
+    assert.doesNotMatch(setup.logsOf(names.sidecar), /invitation-mail-not-withdrawn/);
 });
 
 test('a session that is used keeps the lifetime the sidecar gave its cookie', async () => {

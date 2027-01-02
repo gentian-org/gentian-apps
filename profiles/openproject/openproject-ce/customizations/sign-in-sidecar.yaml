@@ -46,7 +46,7 @@ spec:
   artifacts:
     - repo: gentian-org/gentian-apps
       path: profiles/openproject/openproject-ce/assets/sign-in-handler.js
-      version: "1.1.0"
+      version: "1.2.0"
     - repo: gentian-org/gentian-apps
       path: images/gentian-sidecar-sso-saml
       version: "0.3.0"
@@ -66,7 +66,7 @@ spec:
     images/gentian-sidecar-sso-saml/e2e/openproject.e2e.js against the new image
     before the profile's image tag moves. It fails if the stay-signed-in token, the
     way its value is hashed, the session table, the link between the two, the
-    interface that makes an account, or the setting that switches password sign-in
+    interface that makes an account, the invitation it queues, or the setting that switches password sign-in
     off have changed. The question under licensing is to be answered before this
     record's review date, not at it.
   upgradeRisk: high

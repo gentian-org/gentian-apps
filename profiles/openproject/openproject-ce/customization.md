@@ -69,10 +69,10 @@ that container, started with this profile's values as the chart starts it
 
 | Step | By | OpenProject's own way |
 |---|---|---|
-| An account for a person who has none | `POST /api/v3/users`, inside the cluster, as the service account the profile configures (global basic auth) | yes — its published interface. An ordinary account |
+| An account for a person who has none | `POST /api/v3/users` with the status invited, inside the cluster, as the service account the profile configures (global basic auth). With password sign-in switched off OpenProject takes no password for an account, and no active account without one | yes — its published interface. An ordinary account |
 | Who administers OpenProject | `PATCH /api/v3/users/<id>` with `admin` true or false, as the same service account, when the account is not what the app's `admin` role says it should be | yes — except taking the flag from the last active administrator, which OpenProject refuses and the handler writes (see "Who administers OpenProject") |
-| The password that call demands | a random value, then its row in `user_passwords` deleted | no — the row is deleted in the database |
-| An account somebody invited the person's address to | its status set from invited to active, with the name the platform knows the person by | no — written to `users`; OpenProject's own way is a form that sets a password |
+| The invitation OpenProject makes for that account | its token deleted, and the mail with the link deleted from the queue of OpenProject's background worker (`good_jobs`) while it still waits. When the worker was quicker, the sidecar's log says `invitation-mail-not-withdrawn`: the person may then get a mail whose link opens nothing | no — both are deleted in the database |
+| The invited account, also one somebody in OpenProject invited the person's address to | its status set from invited to active, with the name the platform knows the person by | no — written to `users`; OpenProject's own way is a form that sets a password |
 | A "stay signed in" token for the account | a row in `tokens` (`Token::AutoLogin`), its value stored in the older of the two forms OpenProject reads: SHA-256 of the value and `secret_key_base`. OpenProject finds the token by it and rewrites the value in its own form, an HMAC with a secret it keeps in its settings (`app/models/token/hashed_token.rb`) | no — the row is written; the token itself is OpenProject's own feature |
 | The session | `GET /login` inside the cluster with the token as the cookie `autologin`: OpenProject signs the account in, answers with its session cookie and links the session to the token (`app/controllers/concerns/accounts/current_user.rb`, `app/services/users/login_service.rb`) | yes — OpenProject makes its own session. No cookie is forged |
 | The token, afterwards | its stored value is replaced, so the value opens nothing again; the handler then reads back that the session is this person's and came from this token | — |
@@ -173,11 +173,12 @@ community edition's.
 - A session that is still in use is ended by the handler's sweep, not by OpenProject: if the
   sidecar is down, a session OpenProject already made lives until the sidecar is back. The
   browser drops its cookie after the hour either way.
-- OpenProject writes the new account's request to its own log, with the address and the random
-  password in clear. The password is deleted in the same second and no password is accepted, but
-  it is in that log.
-- The handler depends on four tables (`users`, `user_passwords`, `tokens`, `sessions` with
-  `autologin_session_links`) and on how a token's value is hashed. OpenProject promises none of
+- OpenProject writes the new account's request to its own log, with the address in clear.
+- The invitation mail is withdrawn while it waits in the queue. The background worker may be
+  quicker than the handler; the person then gets one mail whose link opens nothing, and the
+  sidecar's log says so.
+- The handler depends on four tables (`users`, `tokens`, `sessions` with
+  `autologin_session_links`, `good_jobs`) and on how a token's value is hashed. OpenProject promises none of
   them. The end-to-end run is what notices.
 - A person signed in to OpenProject at two devices who signs out at the platform at one is signed
   out of OpenProject at both; the other is taken through the sign-in again, silently.
