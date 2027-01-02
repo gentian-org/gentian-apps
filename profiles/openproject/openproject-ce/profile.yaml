@@ -120,8 +120,7 @@ spec:
         image:
           registry: "docker.io"
           repository: "library/postgres"
-          # The platform's PostgreSQL is 17, and OpenProject 18 needs it.
-          tag: "17-alpine"
+          tag: "16-alpine"
 
       postgresql:
         bundled: false

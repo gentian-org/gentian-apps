@@ -191,7 +191,7 @@ before(async () => {
     for (const person of [ANNA, BEN, CARLA, ERIK, SEEDED]) await setup.setAppAdmin(kc, REALM, person.email, false);
     for (const name of Object.values(names)) setup.removeSidecar(name);
     setup.docker('run', '-d', '--name', names.pg, '--network', setup.NETWORK,
-        '-e', `POSTGRES_USER=${DB.user}`, '-e', `POSTGRES_PASSWORD=${DB.password}`, '-e', `POSTGRES_DB=${DB.name}`, 'postgres:17-alpine');
+        '-e', `POSTGRES_USER=${DB.user}`, '-e', `POSTGRES_PASSWORD=${DB.password}`, '-e', `POSTGRES_DB=${DB.name}`, 'postgres:16-alpine');
     // Under the name the profile gives its cache.
     setup.docker('run', '-d', '--name', names.cache, '--network', setup.NETWORK, '--network-alias', 'memcached', 'memcached:1.6-alpine');
     setup.docker('run', '-d', '--name', names.s3, '--network', setup.NETWORK,
